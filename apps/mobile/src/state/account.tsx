@@ -1,0 +1,227 @@
+import NetInfo from '@react-native-community/netinfo';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AppState } from 'react-native';
+
+import type { AuthUser } from '@vehicle-vault/shared';
+
+import { SessionClient } from '../lib/api/sessionClient';
+import { forgetGoogleAccount } from '../lib/auth/google';
+import { type Session, sessionStore } from '../lib/auth/session';
+import type { LocalStore } from '../lib/db/localStore';
+import { openStore } from '../lib/db/openStore';
+import { apiBaseUrl } from '../lib/env';
+import { reportError } from '../lib/sentry';
+import { SyncEngine, type SyncOutcome } from '../lib/sync/syncEngine';
+import { clearWidgets, updateWidgets } from '../widget/widgetData';
+
+type Account = { user: AuthUser; store: LocalStore; client: SessionClient; engine: SyncEngine };
+
+type AccountState = {
+  status: 'loading' | 'signed-out' | 'signed-in';
+  account: Account | null;
+  /** Why the user was signed out, if it was not their doing. */
+  endedMessage: string | null;
+  signIn: (session: Session) => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
+const AccountContext = createContext<AccountState | null>(null);
+
+/**
+ * Reads come from SQLite, not the network, so they run offline, never go stale
+ * by themselves, and are read again after each write and each sync.
+ */
+const newQueryClient = () =>
+  new QueryClient({
+    defaultOptions: { queries: { networkMode: 'always', staleTime: Infinity, retry: false } },
+  });
+
+export function AccountProvider({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(newQueryClient);
+  const [state, setState] = useState<Pick<AccountState, 'status' | 'account' | 'endedMessage'>>({
+    status: 'loading',
+    account: null,
+    endedMessage: null,
+  });
+  const current = useRef<Account | null>(null);
+
+  const leave = useCallback(
+    async (endedMessage: string | null) => {
+      current.current = null;
+      queryClient.clear();
+      setState({ status: 'signed-out', account: null, endedMessage });
+      await Promise.all([sessionStore.clear(), clearWidgets()]);
+    },
+    [queryClient],
+  );
+
+  const enter = useCallback(
+    async (session: Session) => {
+      const store = await openStore(session.user.id);
+      const client = new SessionClient(apiBaseUrl(), session, {
+        onRefreshed: sessionStore.save,
+        // What is on the phone stays: signing in again picks up where it was.
+        onExpired: () => void leave('Your session has ended. Sign in again to keep syncing.'),
+      });
+      const engine = new SyncEngine(client, store, (error) => reportError('sync', error));
+      const account = { user: session.user, store, client, engine };
+      current.current = account;
+      queryClient.clear();
+      setState({ status: 'signed-in', account, endedMessage: null });
+    },
+    [leave, queryClient],
+  );
+
+  useEffect(() => {
+    sessionStore
+      .load()
+      .then((session) => (session ? enter(session) : leave(null)))
+      .catch((error: unknown) => {
+        reportError('start', error);
+        return leave(null);
+      });
+  }, [enter, leave]);
+
+  const value = useMemo<AccountState>(
+    () => ({
+      ...state,
+      signIn: async (session) => {
+        await sessionStore.save(session);
+        await enter(session);
+      },
+      signOut: async () => {
+        const account = current.current;
+        if (!account) return;
+        const ended = account.client.signOut();
+        // Fill-ups that never got out are kept for the next time this account signs in.
+        const { unsent } = await account.store.counts();
+        if (unsent === 0) await account.store.wipe();
+        await leave(null);
+        await Promise.all([ended, forgetGoogleAccount()]);
+      },
+    }),
+    [state, enter, leave],
+  );
+
+  return (
+    <AccountContext.Provider value={value}>
+      <QueryClientProvider client={queryClient}>
+        {state.account ? (
+          <SyncProvider key={state.account.user.id} account={state.account} client={queryClient}>
+            {children}
+          </SyncProvider>
+        ) : (
+          children
+        )}
+      </QueryClientProvider>
+    </AccountContext.Provider>
+  );
+}
+
+export function useAccountState(): AccountState {
+  const value = useContext(AccountContext);
+  if (!value) throw new Error('useAccountState needs an AccountProvider above it.');
+  return value;
+}
+
+type SyncState = {
+  account: Account;
+  isSyncing: boolean;
+  outcome: SyncOutcome | null;
+  sync: () => Promise<void>;
+  /** Runs a change to the store, shows it at once, and sends it when it can. */
+  change: (work: (store: LocalStore) => Promise<void>) => Promise<void>;
+};
+
+const SyncContext = createContext<SyncState | null>(null);
+
+function SyncProvider({
+  account,
+  client,
+  children,
+}: {
+  account: Account;
+  client: QueryClient;
+  children: ReactNode;
+}) {
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [outcome, setOutcome] = useState<SyncOutcome | null>(null);
+
+  const refresh = useCallback(async () => {
+    await client.invalidateQueries();
+    await updateWidgets(account.store).catch((error: unknown) => reportError('widget', error));
+  }, [account, client]);
+
+  const sync = useCallback(async () => {
+    setIsSyncing(true);
+    const result = await account.engine.sync();
+    if (result === 'signed-out') return;
+    setOutcome(result);
+    setIsSyncing(false);
+    await refresh();
+  }, [account, refresh]);
+
+  const change = useCallback(
+    async (work: (store: LocalStore) => Promise<void>) => {
+      await work(account.store);
+      await refresh();
+      void sync();
+    },
+    [account, refresh, sync],
+  );
+
+  useEffect(() => {
+    // NetInfo answers at once with the state now, which covers the first sync.
+    const stopNet = NetInfo.addEventListener(({ isConnected }) => {
+      if (isConnected) void sync();
+      else setOutcome('offline');
+    });
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void sync();
+    });
+    return () => {
+      stopNet();
+      appState.remove();
+    };
+  }, [sync]);
+
+  const value = useMemo(
+    () => ({ account, isSyncing, outcome, sync, change }),
+    [account, isSyncing, outcome, sync, change],
+  );
+  return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
+}
+
+export function useSync(): SyncState {
+  const value = useContext(SyncContext);
+  if (!value) throw new Error('useSync is only for screens behind the sign-in.');
+  return value;
+}
+
+function useLocal<T>(key: unknown[], read: (store: LocalStore) => Promise<T>) {
+  const { account } = useSync();
+  return useQuery({ queryKey: [account.user.id, ...key], queryFn: () => read(account.store) });
+}
+
+export const useVehicles = () => useLocal(['vehicles'], (store) => store.listVehicles());
+export const useVehicle = (id: string) =>
+  useLocal(['vehicle', id], (store) => store.getVehicle(id));
+export const useFuelLogs = (vehicleId: string) =>
+  useLocal(['fuel-logs', vehicleId], (store) => store.listFuelLogs(vehicleId));
+export const useFuelLog = (id: string | undefined) =>
+  useLocal(['fuel-log', id ?? null], async (store) => (id ? store.getFuelLog(id) : null));
+export const useSyncStatus = () =>
+  useLocal(['status'], async (store) => ({
+    ...(await store.counts()),
+    lastSyncedAt: await store.lastSyncedAt(),
+  }));

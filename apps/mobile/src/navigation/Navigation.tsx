@@ -1,0 +1,99 @@
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  DarkTheme,
+  DefaultTheme,
+  type LinkingOptions,
+  NavigationContainer,
+  type Theme,
+} from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import * as SplashScreen from 'expo-splash-screen';
+
+import { Icon } from '../components/Icon';
+import { fonts, useIsDark, usePalette } from '../components/theme';
+import { AccountScreen } from '../screens/AccountScreen';
+import { FuelScreen } from '../screens/FuelScreen';
+import { GarageScreen } from '../screens/GarageScreen';
+import { SignInScreen } from '../screens/SignInScreen';
+import { VehicleScreen } from '../screens/VehicleScreen';
+import { useAccountState } from '../state/account';
+import type { RootParams, TabParams } from './types';
+
+const Stack = createNativeStackNavigator<RootParams>();
+const Tabs = createBottomTabNavigator<TabParams>();
+
+const linking: LinkingOptions<RootParams> = {
+  prefixes: ['vehiclevault://'],
+  config: {
+    // Under a form opened from the widget, so that Back lands in the app.
+    initialRouteName: 'Tabs',
+    screens: { Tabs: { screens: { Garage: '', Account: 'account' } }, Fuel: 'fuel/new' },
+  },
+};
+
+export function Navigation() {
+  const { status } = useAccountState();
+  const palette = usePalette();
+  const isDark = useIsDark();
+
+  // The splash screen is still up; it goes when there is something to show.
+  if (status === 'loading') return null;
+
+  const base = isDark ? DarkTheme : DefaultTheme;
+  const theme: Theme = {
+    ...base,
+    colors: {
+      ...base.colors,
+      primary: palette.brand,
+      background: palette.page,
+      card: palette.card,
+      text: palette.fg,
+      border: palette.line,
+    },
+  };
+
+  return (
+    <NavigationContainer
+      theme={theme}
+      linking={linking}
+      onReady={() => void SplashScreen.hideAsync()}
+    >
+      <Stack.Navigator screenOptions={{ headerTitleStyle: { fontFamily: fonts.semibold } }}>
+        {status === 'signed-out' ? (
+          <Stack.Screen name="SignIn" component={SignInScreen} options={{ headerShown: false }} />
+        ) : (
+          <>
+            <Stack.Screen name="Tabs" component={TabScreens} options={{ headerShown: false }} />
+            <Stack.Screen name="Vehicle" component={VehicleScreen} options={{ title: '' }} />
+            <Stack.Screen name="Fuel" component={FuelScreen} options={{ title: '' }} />
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+function TabScreens() {
+  const palette = usePalette();
+  return (
+    <Tabs.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: palette.brand,
+        tabBarInactiveTintColor: palette.fg3,
+        tabBarLabelStyle: { fontFamily: fonts.medium, fontSize: 12 },
+      }}
+    >
+      <Tabs.Screen
+        name="Garage"
+        component={GarageScreen}
+        options={{ tabBarIcon: ({ color }) => <Icon name="car" color={color} /> }}
+      />
+      <Tabs.Screen
+        name="Account"
+        component={AccountScreen}
+        options={{ tabBarIcon: ({ color }) => <Icon name="user" color={color} /> }}
+      />
+    </Tabs.Navigator>
+  );
+}

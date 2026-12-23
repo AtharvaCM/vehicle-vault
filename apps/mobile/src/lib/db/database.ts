@@ -1,0 +1,69 @@
+export type SqlValue = string | number | null;
+
+/**
+ * The part of expo-sqlite's database the store uses, as an interface so tests
+ * run the same SQL on Node's own SQLite.
+ */
+export interface SqlDatabase {
+  execAsync(sql: string): Promise<void>;
+  runAsync(sql: string, params: SqlValue[]): Promise<unknown>;
+  getAllAsync<Row>(sql: string, params: SqlValue[]): Promise<Row[]>;
+  getFirstAsync<Row>(sql: string, params: SqlValue[]): Promise<Row | null>;
+}
+
+/** Applied in order, once each. Add to the end; never edit one that has shipped. */
+const MIGRATIONS = [
+  `
+  CREATE TABLE vehicles (
+    id TEXT PRIMARY KEY NOT NULL,
+    data TEXT NOT NULL,
+    role TEXT NOT NULL,
+    -- Deleted, or no longer shared, but kept while it has fill-ups that were never sent.
+    access_lost INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE fuel_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    odometer INTEGER NOT NULL,
+    quantity REAL NOT NULL,
+    price REAL NOT NULL,
+    total_cost REAL NOT NULL,
+    is_full_tank INTEGER,
+    payment_method TEXT,
+    location TEXT,
+    notes TEXT,
+    -- The server's version of the row; null until it has confirmed the create.
+    revision INTEGER,
+    -- 1 while the server has not been told about the row as it stands here.
+    dirty INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    -- 1 once a create has been tried: the server may have it, even with no answer.
+    sent INTEGER NOT NULL DEFAULT 0,
+    -- Counts local edits, so an answer to an older edit cannot clear a newer one.
+    edits INTEGER NOT NULL DEFAULT 0,
+    -- Why the server refused it. Not retried until it is edited.
+    error TEXT,
+    -- The server's version as last seen, kept while there is a local change, to undo it.
+    base TEXT,
+    -- The server's newer version, when both sides changed and the user has to pick.
+    server_copy TEXT
+  );
+  CREATE INDEX fuel_logs_by_vehicle ON fuel_logs (vehicle_id, date);
+  CREATE INDEX fuel_logs_unsent ON fuel_logs (dirty) WHERE dirty = 1;
+  CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+  `,
+];
+
+export async function migrate(db: SqlDatabase): Promise<void> {
+  // The widget opens the same file from the background.
+  await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+  const from = row?.user_version ?? 0;
+
+  for (let version = from; version < MIGRATIONS.length; version += 1) {
+    await db.execAsync(
+      `BEGIN IMMEDIATE; ${MIGRATIONS[version]} PRAGMA user_version = ${version + 1}; COMMIT;`,
+    );
+  }
+}

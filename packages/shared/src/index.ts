@@ -4,3 +4,4 @@ export * from './schemas';
 export * from './types';
 export * from './estimators';
 export * from './catalog';
+export * from './registration';

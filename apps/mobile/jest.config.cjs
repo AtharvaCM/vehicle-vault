@@ -1,0 +1,12 @@
+// transformIgnorePatterns is jest-expo's list with `\.pnpm` added. Under pnpm a
+// package really lives in node_modules/.pnpm/<name>@<ver>/node_modules/<name>/,
+// so the stock pattern stops at the first node_modules/ and skips React Native's
+// untranspiled source. Exempting the store level lets the inner one decide.
+module.exports = {
+  preset: 'jest-expo/android',
+  setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
+  testMatch: ['<rootDir>/src/**/*.test.ts?(x)'],
+  transformIgnorePatterns: [
+    'node_modules/(?!(\\.pnpm|(jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|@tanstack/.*|react-native-svg))',
+  ],
+};
