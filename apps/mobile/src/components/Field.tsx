@@ -17,7 +17,8 @@ export function Field({ label, unit, hint, error, style, ...input }: Props) {
   const palette = usePalette();
   return (
     <View style={styles.field}>
-      <Text variant="label" tone="fg2">
+      {/* The input says it too; TalkBack would read it twice. */}
+      <Text variant="label" tone="fg2" importantForAccessibility="no">
         {label}
       </Text>
       <View

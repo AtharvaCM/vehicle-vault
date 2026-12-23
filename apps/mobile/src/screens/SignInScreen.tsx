@@ -100,6 +100,7 @@ export function SignInScreen() {
       ) : null}
       <Field
         label="Email"
+        testID="email"
         value={email}
         onChangeText={setEmail}
         error={errors.email}
@@ -113,6 +114,7 @@ export function SignInScreen() {
       <Field
         ref={passwordInput}
         label="Password"
+        testID="password"
         value={password}
         onChangeText={setPassword}
         error={errors.password}

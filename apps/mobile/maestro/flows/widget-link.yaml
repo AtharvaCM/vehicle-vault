@@ -1,0 +1,14 @@
+# What a tap on the home screen widget opens. The widget itself lives in the
+# launcher; placing it is checked by hand.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- openLink: 'vehiclevault://fuel/new'
+- assertVisible: 'Which vehicle.'
+- tapOn: 'Office scooter.*'
+- assertVisible: 'Add charge'
+- assertVisible: 'Last reading 3,400 km'
+- assertNotVisible: 'Full tank'
+- hideKeyboard
+- back
+- assertVisible: 'Garage'

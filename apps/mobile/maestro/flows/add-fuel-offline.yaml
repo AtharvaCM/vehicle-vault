@@ -1,0 +1,34 @@
+# The point of the app: a fill-up saved with no signal survives a restart, then
+# goes out by itself when the signal is back.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Add fuel'
+- tapOn:
+    id: 'amount'
+- inputText: '2090'
+- tapOn:
+    id: 'quantity'
+- inputText: '20'
+- assertVisible: '₹104.50 per L'
+- tapOn:
+    id: 'odometer'
+- inputText: '12500'
+- hideKeyboard
+- tapOn: 'Save'
+- assertVisible: '₹2,090'
+- assertVisible: 'Saved on this phone, not sent yet'
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: 'Offline. 1 fill-up saved on this phone, not sent yet'
+    timeout: 60000
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Hyundai Creta.*'
+- assertVisible: '₹2,090'
+- assertNotVisible: 'Saved on this phone, not sent yet'

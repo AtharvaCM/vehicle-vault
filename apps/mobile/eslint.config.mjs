@@ -5,7 +5,7 @@ export default [
   ...react,
   {
     // Loaded by Node with require(), before anything is transpiled.
-    files: ['**/*.cjs', 'jest.setup.ts'],
+    files: ['**/*.cjs', 'plugins/*.js', 'jest.setup.ts'],
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
 ];

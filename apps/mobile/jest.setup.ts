@@ -29,6 +29,8 @@ jest.mock('@react-native-community/datetimepicker', () => ({
   DateTimePickerAndroid: { open: jest.fn() },
 }));
 jest.mock('react-native-android-widget', () => ({
+  FlexWidget: () => null,
+  TextWidget: () => null,
   requestWidgetUpdate: jest.fn(async () => undefined),
 }));
 
