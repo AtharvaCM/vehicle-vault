@@ -20,6 +20,13 @@ function resolvePort(value: string | undefined) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_APP_PORT;
 }
 
+/** As `resolvePositiveInteger`, but 0 means "off" rather than "use the default". */
+function resolveNonNegativeInteger(value: string | undefined, fallback: number) {
+  if (!value?.trim()) return fallback;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function resolvePositiveInteger(value: string | undefined, fallback: number) {
   const parsed = Number(value);
 
@@ -174,6 +181,11 @@ export const appConfig = registerAs('app', () => ({
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET ?? 'vehicle-vault-dev-refresh-secret',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '30d',
+  jwtRefreshGraceSeconds: resolveNonNegativeInteger(process.env.JWT_REFRESH_GRACE_SECONDS, 600),
+  oauthGoogleNativeClientIds: (process.env.GOOGLE_OAUTH_NATIVE_CLIENT_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean),
   oauthGoogleClientId: resolveOptionalString(process.env.GOOGLE_OAUTH_CLIENT_ID),
   oauthGoogleClientSecret: resolveOptionalString(process.env.GOOGLE_OAUTH_CLIENT_SECRET),
   oauthGoogleCallbackUrl: resolveOptionalString(process.env.GOOGLE_OAUTH_CALLBACK_URL),

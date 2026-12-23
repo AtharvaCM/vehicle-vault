@@ -135,6 +135,20 @@ export class AppConfigService {
     return this.configService.get<string>('app.jwtRefreshExpiresIn') ?? '30d';
   }
 
+  /** How long a replaced refresh token still works, in seconds. 0 turns it off. */
+  get jwtRefreshGraceSeconds() {
+    return this.configService.get<number>('app.jwtRefreshGraceSeconds') ?? 600;
+  }
+
+  /**
+   * Client ids a phone's Google ID token may be made out to. Android asks for a
+   * token for the *web* client, so that one is always among them.
+   */
+  get googleIdTokenAudiences(): string[] {
+    const native = this.configService.get<string[]>('app.oauthGoogleNativeClientIds') ?? [];
+    return this.oauthGoogleClientId ? [this.oauthGoogleClientId, ...native] : native;
+  }
+
   get oauthGoogleClientId() {
     return this.configService.get<string | null>('app.oauthGoogleClientId') ?? null;
   }

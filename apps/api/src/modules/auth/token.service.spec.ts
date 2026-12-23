@@ -351,8 +351,43 @@ describe('TokenService', () => {
       expect(issued).toEqual({ sessionId: 'session-1', refreshToken: 'next.jwt' });
       expect(prisma.authSession.updateMany).toHaveBeenCalledWith({
         where: { id: 'session-1', userId: 'user-1' },
-        data: { refreshTokenHash: hash('next.jwt'), lastActiveAt: expect.any(Date) },
+        data: {
+          refreshTokenHash: hash('next.jwt'),
+          // Nothing named as replaced (a password change): the old token dies at once.
+          previousRefreshTokenHash: null,
+          rotatedAt: expect.any(Date),
+          lastActiveAt: expect.any(Date),
+        },
       });
+    });
+
+    it('keeps the replaced token for the grace window', async () => {
+      jwtService.signAsync.mockResolvedValueOnce('next.jwt');
+      prisma.authSession.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.rotateSession('user-1', 'session-1', undefined, {
+        refreshToken: 'old.jwt',
+        isReplay: false,
+      });
+
+      expect(prisma.authSession.updateMany.mock.calls.at(-1)![0].data).toMatchObject({
+        previousRefreshTokenHash: hash('old.jwt'),
+        rotatedAt: expect.any(Date),
+      });
+    });
+
+    it('does not restart the window when the replaced token is used again', async () => {
+      jwtService.signAsync.mockResolvedValueOnce('next.jwt');
+      prisma.authSession.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.rotateSession('user-1', 'session-1', undefined, {
+        refreshToken: 'old.jwt',
+        isReplay: true,
+      });
+
+      const { data } = prisma.authSession.updateMany.mock.calls.at(-1)![0];
+      expect(data.previousRefreshTokenHash).toBe(hash('old.jwt'));
+      expect(data).not.toHaveProperty('rotatedAt');
     });
 
     it('records the device again when the refresh says what it is', async () => {
@@ -391,6 +426,7 @@ describe('TokenService', () => {
       await expect(service.verifyRefreshToken('refresh.jwt')).resolves.toEqual({
         user,
         sessionId: 'session-1',
+        isReplay: false,
       });
       expect(prisma.authSession.findUnique).toHaveBeenCalledWith({
         where: { refreshTokenHash: hash('refresh.jwt') },

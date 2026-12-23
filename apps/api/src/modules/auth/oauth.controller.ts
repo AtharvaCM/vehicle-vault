@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   NotFoundException,
   Param,
+  Post,
   Req,
   Res,
   UseGuards,
@@ -18,10 +20,13 @@ import { toSafeReturnPath } from '@vehicle-vault/shared';
 import { Public } from '../../common/auth/decorators/public.decorator';
 import { successResponse } from '../../common/utils/api-response.util';
 import { AppConfigService } from '../../config/app-config.service';
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator';
+import { GoogleIdTokenDto } from './dto/google-id-token.dto';
+import { GoogleIdTokenService } from './google-id-token.service';
 import { OAuthCallbackGuard, type OAuthCallbackRequest } from './oauth-callback.guard';
 import { toCatalogModel, type OAuthStateInfo } from './oauth-state';
 import { OAuthService, type OAuthProfile } from './oauth.service';
-import { sessionContextFrom } from './session-context';
+import { CurrentSessionContext, sessionContextFrom, type SessionContext } from './session-context';
 
 type RequestWithOAuthUser = OAuthCallbackRequest & { user?: OAuthProfile };
 type RedirectResponse = { redirect: (url: string) => void };
@@ -63,6 +68,7 @@ export class OAuthController {
   constructor(
     private readonly oauthService: OAuthService,
     private readonly appConfigService: AppConfigService,
+    private readonly googleIdTokens: GoogleIdTokenService,
   ) {}
 
   @Public()
@@ -89,6 +95,22 @@ export class OAuthController {
   @ApiOperation({ summary: 'Google OAuth callback' })
   async googleCallback(@Req() req: RequestWithOAuthUser, @Res() res: RedirectResponse) {
     await this.handleCallback(req, res);
+  }
+
+  /**
+   * The Android app's Google sign-in. The phone's own account picker hands the
+   * app an ID token, so there is no browser, redirect or state to carry.
+   */
+  @Public()
+  @RateLimit('login')
+  @Post('google/native')
+  @ApiOperation({ summary: 'Sign in with a Google ID token from a native app' })
+  async nativeGoogle(
+    @Body() body: GoogleIdTokenDto,
+    @CurrentSessionContext() context: SessionContext,
+  ) {
+    const profile = await this.googleIdTokens.verify(body.idToken);
+    return successResponse(await this.oauthService.loginOrLink(profile, {}, context));
   }
 
   @Public()
