@@ -7,11 +7,17 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
 } from 'class-validator';
 
 export class CreateFuelLogDto {
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @IsDateString()
   date!: string;
 

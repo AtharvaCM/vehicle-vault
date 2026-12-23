@@ -4,6 +4,7 @@ import type { AuthUser } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { successResponse } from '../../common/utils/api-response.util';
 import { CreateVehicleDto } from './dto/create-vehicle.dto';
 import { UpdateOdometerDto } from './dto/update-odometer.dto';
@@ -81,8 +82,9 @@ export class VehiclesController {
     @CurrentUser() user: AuthUser,
     @Param() params: VehicleIdParamDto,
     @Body() body: UpdateVehicleDto,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.vehiclesService.updateVehicle(user.id, params.vehicleId, body);
+    return this.vehiclesService.updateVehicle(user.id, params.vehicleId, body, expectedRevision);
   }
 
   @Patch(':vehicleId/odometer')
@@ -103,7 +105,13 @@ export class VehiclesController {
 
   @Delete(':vehicleId')
   @ApiOperation({ summary: 'Unregister/Delete a vehicle' })
-  async deleteVehicle(@CurrentUser() user: AuthUser, @Param() params: VehicleIdParamDto) {
-    return successResponse(await this.vehiclesService.deleteVehicle(user.id, params.vehicleId));
+  async deleteVehicle(
+    @CurrentUser() user: AuthUser,
+    @Param() params: VehicleIdParamDto,
+    @ExpectedRevision() expectedRevision?: number,
+  ) {
+    return successResponse(
+      await this.vehiclesService.deleteVehicle(user.id, params.vehicleId, expectedRevision),
+    );
   }
 }

@@ -26,7 +26,7 @@ import { ExtractAttachmentsDto } from './dto/extract-attachments.dto';
 import { MaintenanceRecordIdParamDto } from './dto/maintenance-record-id-param.dto';
 import { AttachmentsService } from './attachments.service';
 import type { AttachmentUploadFile } from './types/attachment-upload-file.type';
-import { attachmentFileFilter } from './utils/attachment-upload.util';
+import { attachmentFileFilter, parseAttachmentIds } from './utils/attachment-upload.util';
 
 @Controller()
 export class AttachmentsController {
@@ -64,10 +64,16 @@ export class AttachmentsController {
   async uploadAttachments(
     @Param() params: MaintenanceRecordIdParamDto,
     @UploadedFiles() files: AttachmentUploadFile[],
+    @Body('ids') ids: unknown,
     @CurrentUser() user: AuthUser,
   ) {
     return successResponse(
-      await this.attachmentsService.uploadAttachments(user.id, params.recordId, files ?? []),
+      await this.attachmentsService.uploadAttachments(
+        user.id,
+        params.recordId,
+        files ?? [],
+        parseAttachmentIds(ids, files?.length ?? 0),
+      ),
     );
   }
 
@@ -91,10 +97,16 @@ export class AttachmentsController {
   async uploadLoanAttachments(
     @Param('loanId', new UuidRouteParamPipe()) loanId: string,
     @UploadedFiles() files: AttachmentUploadFile[],
+    @Body('ids') ids: unknown,
     @CurrentUser() user: AuthUser,
   ) {
     return successResponse(
-      await this.attachmentsService.uploadLoanAttachments(user.id, loanId, files ?? []),
+      await this.attachmentsService.uploadLoanAttachments(
+        user.id,
+        loanId,
+        files ?? [],
+        parseAttachmentIds(ids, files?.length ?? 0),
+      ),
     );
   }
 
@@ -119,10 +131,16 @@ export class AttachmentsController {
   async uploadAccessoryAttachments(
     @Param('accessoryId', new UuidRouteParamPipe()) accessoryId: string,
     @UploadedFiles() files: AttachmentUploadFile[],
+    @Body('ids') ids: unknown,
     @CurrentUser() user: AuthUser,
   ) {
     return successResponse(
-      await this.attachmentsService.uploadAccessoryAttachments(user.id, accessoryId, files ?? []),
+      await this.attachmentsService.uploadAccessoryAttachments(
+        user.id,
+        accessoryId,
+        files ?? [],
+        parseAttachmentIds(ids, files?.length ?? 0),
+      ),
     );
   }
 
@@ -148,6 +166,7 @@ export class AttachmentsController {
   async uploadDocumentAttachments(
     @Param() params: DocumentAttachmentsParamDto,
     @UploadedFiles() files: AttachmentUploadFile[],
+    @Body('ids') ids: unknown,
     @CurrentUser() user: AuthUser,
   ) {
     return successResponse(
@@ -156,6 +175,7 @@ export class AttachmentsController {
         params.kind,
         params.documentId,
         files ?? [],
+        parseAttachmentIds(ids, files?.length ?? 0),
       ),
     );
   }

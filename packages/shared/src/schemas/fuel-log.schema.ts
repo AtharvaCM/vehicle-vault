@@ -13,6 +13,11 @@ export const FuelLogCreateSchema = z.object({
   notes: z.string().trim().min(1).optional(),
 });
 
+/** What creating a fuel log accepts: the fields, plus an id a client may make itself. */
+export const FuelLogCreateRequestSchema = FuelLogCreateSchema.extend({
+  id: z.string().uuid().optional(),
+});
+
 export const FuelLogUpdateSchema = FuelLogCreateSchema.partial().refine(
   (value) => Object.keys(value).length > 0,
   {
@@ -25,8 +30,11 @@ export const FuelLogSchema = FuelLogCreateSchema.extend({
   vehicleId: z.string().trim().min(1),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
 });
 
 export type CreateFuelLogInput = z.infer<typeof FuelLogCreateSchema>;
+export type CreateFuelLogRequest = z.infer<typeof FuelLogCreateRequestSchema>;
 export type UpdateFuelLogInput = z.infer<typeof FuelLogUpdateSchema>;
 export type FuelLog = z.infer<typeof FuelLogSchema>;

@@ -510,34 +510,32 @@ describe('VehiclesService', () => {
     );
   });
 
-  it('deletes every stored file the vehicle owns when an owner deletes it', async () => {
-    prisma.vehicle.findUnique = vi.fn().mockResolvedValue({
-      ...vehicleRecord,
-      maintenanceRecords: [
-        {
-          attachments: [{ fileName: 'receipt-1.pdf' }, { fileName: 'receipt-2.jpg' }],
-        },
-      ],
-      insurancePolicies: [{ attachments: [{ fileName: 'policy.pdf' }] }],
-      warranties: [{ attachments: [{ fileName: 'warranty-card.jpg' }] }],
-      loans: [{ attachments: [{ fileName: 'sanction-letter.pdf' }] }],
-      complianceDocuments: [{ attachments: [{ fileName: 'puc-certificate.jpg' }] }],
+  it('marks the vehicle and what a phone syncs of it deleted, and removes its files', async () => {
+    const files = ['policy.pdf', 'claim.pdf', 'receipt-1.pdf', 'accessory.jpg'];
+    prisma.vehicle.findUnique.mockResolvedValue(vehicleRecord);
+    const marked = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
+    Object.assign(prisma, {
+      attachment: {
+        ...marked,
+        findMany: vi.fn().mockResolvedValue(files.map((fileName) => ({ fileName }))),
+      },
+      fuelLog: marked,
+      insurancePolicy: marked,
+      warranty: marked,
+      complianceDocument: marked,
+      vehicleLoan: marked,
     });
-    prisma.vehicle.delete = vi.fn().mockResolvedValue({ id: 'vehicle-1' });
 
     const result = await service.deleteVehicle('user-1', 'vehicle-1');
 
     expect(accessService.assertOwner).toHaveBeenCalledWith('user-1', 'vehicle-1');
-    expect(prisma.vehicle.delete).toHaveBeenCalledWith({ where: { id: 'vehicle-1' } });
-    // The cascade removes the rows; without this the files would outlive them.
-    expect(storageService.deleteObject.mock.calls.map(([path]) => path).sort()).toEqual([
-      'policy.pdf',
-      'puc-certificate.jpg',
-      'receipt-1.pdf',
-      'receipt-2.jpg',
-      'sanction-letter.pdf',
-      'warranty-card.jpg',
-    ]);
+    expect(marked.updateMany).toHaveBeenCalledTimes(6);
+    expect(prisma.vehicle.update).toHaveBeenCalledWith({
+      where: { id: 'vehicle-1' },
+      data: { deletedAt: expect.any(Date) },
+    });
+    expect(prisma.vehicle.delete).not.toHaveBeenCalled();
+    expect(storageService.deleteObject.mock.calls.map(([path]) => path)).toEqual(files);
     expect(result).toEqual({ id: 'vehicle-1', deleted: true });
   });
 

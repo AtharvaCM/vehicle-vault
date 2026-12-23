@@ -17,6 +17,7 @@ import type { LoanDocumentExtractionDraft } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/auth/guards/jwt-auth.guard';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { UuidRouteParamPipe } from '../../common/pipes/uuid-route-param.pipe';
 import { ExtractionService } from '../extraction/extraction.service';
 import { CreateVehicleLoanDto } from './dto/create-vehicle-loan.dto';
@@ -89,16 +90,18 @@ export class VehicleLoansController {
     @CurrentUser('id') userId: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
     @Body() dto: UpdateVehicleLoanDto,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.vehicleLoansService.updateLoan(userId, id, dto);
+    return this.vehicleLoansService.updateLoan(userId, id, dto, expectedRevision);
   }
 
   @Delete(':id')
   async delete(
     @CurrentUser('id') userId: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.vehicleLoansService.deleteLoan(userId, id);
+    return this.vehicleLoansService.deleteLoan(userId, id, expectedRevision);
   }
 
   @Get(':id/schedule')

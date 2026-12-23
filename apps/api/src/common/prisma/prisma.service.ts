@@ -6,10 +6,25 @@ import {
   shouldEnableSafetyNet,
   wrapTransactionForAudit,
 } from './audit-coverage';
+import { withoutDeleted } from './soft-delete';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly auditSafetyNet = shouldEnableSafetyNet(process.env.NODE_ENV);
+
+  /**
+   * The client without the soft-delete filter. Only for code whose job is the
+   * deleted rows: the sync feed's tombstones, and telling a retried create that
+   * its row has since been deleted.
+   */
+  readonly withDeleted: Prisma.TransactionClient;
+
+  constructor() {
+    super();
+    this.withDeleted = this;
+    // Everything injected as PrismaService sees live rows only.
+    return withoutDeleted(this);
+  }
 
   async onModuleInit() {
     await this.$connect();
@@ -41,12 +56,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     },
   ): Promise<R>;
   $transaction(arg: unknown, options?: unknown): Promise<unknown> {
-    if (!this.auditSafetyNet || typeof arg !== 'function') {
+    if (typeof arg !== 'function') {
       return super.$transaction(arg as never, options as never);
     }
 
     const fn = arg as (tx: Prisma.TransactionClient) => Promise<unknown>;
-    return super.$transaction(async (tx) => {
+    if (!this.auditSafetyNet) {
+      return super.$transaction((tx) => fn(withoutDeleted(tx)), options as never);
+    }
+    return super.$transaction(async (raw) => {
+      const tx = withoutDeleted(raw);
       const scope = new AuditCoverageScope();
       const result = await fn(wrapTransactionForAudit(tx, scope));
       scope.throwIfViolations();

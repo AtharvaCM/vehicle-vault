@@ -24,6 +24,9 @@ export interface VehicleDocumentAdapter {
    */
   listForUser(userId: string): Promise<VehicleDocument[]>;
 
+  /** The documents of this kind among `ids`. */
+  findByIds(ids: string[]): Promise<VehicleDocument[]>;
+
   /**
    * Returns the document and its owning user id so the service can enforce
    * the ownership invariant uniformly across kinds.
@@ -49,9 +52,12 @@ export interface VehicleDocumentAdapter {
   update(
     id: string,
     input: Extract<UpdateVehicleDocumentInput, { kind: VehicleDocumentKind }>,
+    /** Refuses the write (412) when the stored revision is another one. */
+    expectedRevision?: number,
   ): Promise<VehicleDocument>;
 
-  remove(id: string): Promise<void>;
+  /** Soft delete: marks the document and its files, and unlinks its renewal reminder. */
+  remove(id: string, expectedRevision?: number): Promise<void>;
 }
 
 export const VEHICLE_DOCUMENT_ADAPTERS = Symbol('VEHICLE_DOCUMENT_ADAPTERS');

@@ -7,6 +7,8 @@ import type {
 } from '@vehicle-vault/shared';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { createOnce } from '../../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../../common/sync/expected-revision';
 import type { VehicleDocumentAdapter } from '../types';
 
 @Injectable()
@@ -28,6 +30,11 @@ export class WarrantyAdapter implements VehicleDocumentAdapter {
       where: { vehicle: { members: { some: { userId } } } },
       orderBy: { startDate: 'desc' },
     });
+    return rows.map((row) => this.toDocument(row));
+  }
+
+  async findByIds(ids: string[]): Promise<VehicleDocument[]> {
+    const rows = await this.prisma.warranty.findMany({ where: { id: { in: ids } } });
     return rows.map((row) => this.toDocument(row));
   }
 
@@ -74,17 +81,32 @@ export class WarrantyAdapter implements VehicleDocumentAdapter {
     vehicleId: string,
     input: Extract<CreateVehicleDocumentInput, { kind: 'warranty' }>,
   ): Promise<VehicleDocument> {
-    const row = await this.prisma.warranty.create({
-      data: {
-        vehicleId,
-        provider: input.provider,
-        warrantyNumber: input.warrantyNumber ?? null,
-        type: input.type,
-        startDate: input.startDate,
-        endDate: input.endDate ?? null,
-        endOdometer: input.endOdometer ?? null,
-        notes: input.notes ?? null,
+    const row = await createOnce({
+      id: input.id,
+      find: async (id) => {
+        const stored = await this.prisma.withDeleted.warranty.findUnique({ where: { id } });
+        return (
+          stored && {
+            row: stored,
+            deletedAt: stored.deletedAt,
+            isSameRecord: stored.vehicleId === vehicleId,
+          }
+        );
       },
+      create: () =>
+        this.prisma.warranty.create({
+          data: {
+            ...(input.id ? { id: input.id } : {}),
+            vehicleId,
+            provider: input.provider,
+            warrantyNumber: input.warrantyNumber ?? null,
+            type: input.type,
+            startDate: input.startDate,
+            endDate: input.endDate ?? null,
+            endOdometer: input.endOdometer ?? null,
+            notes: input.notes ?? null,
+          },
+        }),
     });
     return this.toDocument(row);
   }
@@ -92,18 +114,27 @@ export class WarrantyAdapter implements VehicleDocumentAdapter {
   async update(
     id: string,
     input: Extract<UpdateVehicleDocumentInput, { kind: 'warranty' }>,
+    expectedRevision?: number,
   ): Promise<VehicleDocument> {
     const { kind: _kind, ...data } = input;
     void _kind;
-    const row = await this.prisma.warranty.update({
-      where: { id },
-      data,
-    });
+    const row = await checkingRevision(expectedRevision, () =>
+      this.prisma.warranty.update({ where: atRevision(id, expectedRevision), data }),
+    );
     return this.toDocument(row);
   }
 
-  async remove(id: string): Promise<void> {
-    await this.prisma.warranty.delete({ where: { id } });
+  async remove(id: string, expectedRevision?: number): Promise<void> {
+    const deletedAt = new Date();
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction([
+        this.prisma.attachment.updateMany({ where: { warrantyId: id }, data: { deletedAt } }),
+        this.prisma.warranty.update({
+          where: atRevision(id, expectedRevision),
+          data: { deletedAt },
+        }),
+      ]),
+    );
   }
 
   toDocument(row: Warranty): VehicleDocument {
@@ -120,6 +151,7 @@ export class WarrantyAdapter implements VehicleDocumentAdapter {
         type: row.type,
         endOdometer: row.endOdometer,
       },
+      revision: row.revision,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };

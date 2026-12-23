@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsUUID,
   Length,
   Max,
   MaxLength,
@@ -13,6 +14,11 @@ import {
 } from 'class-validator';
 
 export class CreateVehicleLoanDto {
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @IsString()
   @MaxLength(120)
   lender!: string;

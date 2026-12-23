@@ -8,6 +8,8 @@ import type {
 } from '@vehicle-vault/shared';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { createOnce } from '../../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../../common/sync/expected-revision';
 import type { VehicleDocumentAdapter } from '../types';
 
 /**
@@ -34,6 +36,13 @@ abstract class ComplianceAdapter implements VehicleDocumentAdapter {
     const rows = await this.prisma.complianceDocument.findMany({
       where: { kind: this.kind, vehicle: { members: { some: { userId } } } },
       orderBy: { startDate: 'desc' },
+    });
+    return rows.map((row) => this.toDocument(row));
+  }
+
+  async findByIds(ids: string[]): Promise<VehicleDocument[]> {
+    const rows = await this.prisma.complianceDocument.findMany({
+      where: { id: { in: ids }, kind: this.kind },
     });
     return rows.map((row) => this.toDocument(row));
   }
@@ -87,17 +96,34 @@ abstract class ComplianceAdapter implements VehicleDocumentAdapter {
     vehicleId: string,
     input: Extract<CreateVehicleDocumentInput, { kind: ComplianceDocumentKind }>,
   ): Promise<VehicleDocument> {
-    const row = await this.prisma.complianceDocument.create({
-      data: {
-        vehicleId,
-        kind: this.kind,
-        provider: input.provider ?? null,
-        number: input.number ?? null,
-        startDate: input.startDate ?? null,
-        endDate: input.endDate ?? null,
-        amount: input.amount ?? null,
-        notes: input.notes ?? null,
+    const row = await createOnce({
+      id: input.id,
+      find: async (id) => {
+        const stored = await this.prisma.withDeleted.complianceDocument.findUnique({
+          where: { id },
+        });
+        return (
+          stored && {
+            row: stored,
+            deletedAt: stored.deletedAt,
+            isSameRecord: stored.vehicleId === vehicleId && stored.kind === this.kind,
+          }
+        );
       },
+      create: () =>
+        this.prisma.complianceDocument.create({
+          data: {
+            ...(input.id ? { id: input.id } : {}),
+            vehicleId,
+            kind: this.kind,
+            provider: input.provider ?? null,
+            number: input.number ?? null,
+            startDate: input.startDate ?? null,
+            endDate: input.endDate ?? null,
+            amount: input.amount ?? null,
+            notes: input.notes ?? null,
+          },
+        }),
     });
     return this.toDocument(row);
   }
@@ -105,18 +131,35 @@ abstract class ComplianceAdapter implements VehicleDocumentAdapter {
   async update(
     id: string,
     input: Extract<UpdateVehicleDocumentInput, { kind: ComplianceDocumentKind }>,
+    expectedRevision?: number,
   ): Promise<VehicleDocument> {
     const { kind: _kind, ...data } = input;
     void _kind;
-    const row = await this.prisma.complianceDocument.update({
-      where: { id },
-      data,
-    });
+    const row = await checkingRevision(expectedRevision, () =>
+      this.prisma.complianceDocument.update({ where: atRevision(id, expectedRevision), data }),
+    );
     return this.toDocument(row);
   }
 
-  async remove(id: string): Promise<void> {
-    await this.prisma.complianceDocument.delete({ where: { id } });
+  async remove(id: string, expectedRevision?: number): Promise<void> {
+    const deletedAt = new Date();
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction([
+        this.prisma.attachment.updateMany({
+          where: { complianceDocumentId: id },
+          data: { deletedAt },
+        }),
+        // The renewal reminder stays, dated where the paper ended, but follows nothing.
+        this.prisma.reminder.updateMany({
+          where: { complianceDocumentId: id },
+          data: { complianceDocumentId: null },
+        }),
+        this.prisma.complianceDocument.update({
+          where: atRevision(id, expectedRevision),
+          data: { deletedAt },
+        }),
+      ]),
+    );
   }
 
   toDocument(row: ComplianceDocument): VehicleDocument {
@@ -132,6 +175,7 @@ abstract class ComplianceAdapter implements VehicleDocumentAdapter {
       details: {
         amount: row.amount === null ? null : Number(row.amount),
       },
+      revision: row.revision,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };

@@ -24,6 +24,7 @@ import {
 
 import { JwtAuthGuard } from '../../common/auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { UuidRouteParamPipe } from '../../common/pipes/uuid-route-param.pipe';
 import { ExtractionService } from '../extraction/extraction.service';
 import { VehiclesService } from '../vehicles/vehicles.service';
@@ -149,8 +150,9 @@ export class VehicleDocumentsController {
     @CurrentUser('id') userId: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
     @Body() payload: UpdateVehicleDocumentInput,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.vehicleDocumentsService.update(userId, id, payload);
+    return this.vehicleDocumentsService.update(userId, id, payload, expectedRevision);
   }
 
   @Delete(':kind/:id')
@@ -158,9 +160,10 @@ export class VehicleDocumentsController {
     @CurrentUser('id') userId: string,
     @Param('kind') kindParam: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
     const kind = parseRequiredKind(kindParam);
-    await this.vehicleDocumentsService.remove(userId, kind, id);
+    await this.vehicleDocumentsService.remove(userId, kind, id, expectedRevision);
     return { removed: true };
   }
 }

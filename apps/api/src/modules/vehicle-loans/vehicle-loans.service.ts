@@ -3,6 +3,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { LoanStatus, type LoanPrepayment, type VehicleLoan } from '@vehicle-vault/shared';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { createOnce } from '../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../common/sync/expected-revision';
 import { AuditService } from '../audit/audit.service';
 import { AUDIT_ACTIONS } from '../audit/audit.actions';
 import { VehiclesService } from '../vehicles/vehicles.service';
@@ -60,31 +62,43 @@ export class VehicleLoansService {
     const interestRate = new Prisma.Decimal(dto.interestRate);
     const emi = computeEmi({ principal, interestRate, tenureMonths: dto.tenureMonths });
 
-    const loan = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.vehicleLoan.create({
-        data: {
-          vehicleId,
-          lender: dto.lender,
-          accountNumber: dto.accountNumber ?? null,
-          principal,
-          interestRate,
-          tenureMonths: dto.tenureMonths,
-          startDate: new Date(dto.startDate),
-          emiAmount: emi,
-          currencyCode: dto.currencyCode ?? 'INR',
-          notes: dto.notes ?? null,
-        },
-        include: loanInclude,
-      });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.loan.created,
-        resourceType: AuditResourceType.vehicle_loan,
-        resourceId: created.id,
-        after: created as unknown as Record<string, unknown>,
-      });
-      return created;
+    const loan = await createOnce<LoanRow>({
+      id: dto.id,
+      find: async (id) => {
+        const row = await this.prisma.withDeleted.vehicleLoan.findUnique({
+          where: { id },
+          include: loanInclude,
+        });
+        return row && { row, deletedAt: row.deletedAt, isSameRecord: row.vehicleId === vehicleId };
+      },
+      create: () =>
+        this.prisma.$transaction(async (tx) => {
+          const created = await tx.vehicleLoan.create({
+            data: {
+              ...(dto.id ? { id: dto.id } : {}),
+              vehicleId,
+              lender: dto.lender,
+              accountNumber: dto.accountNumber ?? null,
+              principal,
+              interestRate,
+              tenureMonths: dto.tenureMonths,
+              startDate: new Date(dto.startDate),
+              emiAmount: emi,
+              currencyCode: dto.currencyCode ?? 'INR',
+              notes: dto.notes ?? null,
+            },
+            include: loanInclude,
+          });
+          await this.auditService.track(tx, {
+            actorUserId: userId,
+            ownerUserId: userId,
+            action: AUDIT_ACTIONS.loan.created,
+            resourceType: AuditResourceType.vehicle_loan,
+            resourceId: created.id,
+            after: created as unknown as Record<string, unknown>,
+          });
+          return created;
+        }),
     });
 
     return this.toVehicleLoan(loan);
@@ -94,6 +108,7 @@ export class VehicleLoansService {
     userId: string,
     loanId: string,
     dto: UpdateVehicleLoanDto,
+    expectedRevision?: number,
   ): Promise<VehicleLoan> {
     const before = await this.getOwnedLoan(userId, loanId);
     if (!Object.keys(dto).length) {
@@ -111,61 +126,70 @@ export class VehicleLoansService {
       tenureMonths: nextTenure,
     });
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.vehicleLoan.update({
-        where: { id: loanId },
-        data: {
-          lender: dto.lender,
-          accountNumber: dto.accountNumber,
-          principal: dto.principal !== undefined ? new Prisma.Decimal(dto.principal) : undefined,
-          interestRate:
-            dto.interestRate !== undefined ? new Prisma.Decimal(dto.interestRate) : undefined,
-          tenureMonths: dto.tenureMonths,
-          startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-          emiAmount: emi,
-          currencyCode: dto.currencyCode,
-          status: dto.status,
-          closedAt:
-            dto.closedAt === undefined
-              ? undefined
-              : dto.closedAt === null
-                ? null
-                : new Date(dto.closedAt),
-          notes: dto.notes,
-        },
-        include: loanInclude,
-      });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action:
-          dto.status === LoanStatus.Closed && before.status !== LoanStatus.Closed
-            ? AUDIT_ACTIONS.loan.closed
-            : AUDIT_ACTIONS.loan.updated,
-        resourceType: AuditResourceType.vehicle_loan,
-        resourceId: loanId,
-        before: before as unknown as Record<string, unknown>,
-        after: next as unknown as Record<string, unknown>,
-      });
-      return next;
-    });
+    const updated = await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        const next = await tx.vehicleLoan.update({
+          where: atRevision(loanId, expectedRevision),
+          data: {
+            lender: dto.lender,
+            accountNumber: dto.accountNumber,
+            principal: dto.principal !== undefined ? new Prisma.Decimal(dto.principal) : undefined,
+            interestRate:
+              dto.interestRate !== undefined ? new Prisma.Decimal(dto.interestRate) : undefined,
+            tenureMonths: dto.tenureMonths,
+            startDate: dto.startDate ? new Date(dto.startDate) : undefined,
+            emiAmount: emi,
+            currencyCode: dto.currencyCode,
+            status: dto.status,
+            closedAt:
+              dto.closedAt === undefined
+                ? undefined
+                : dto.closedAt === null
+                  ? null
+                  : new Date(dto.closedAt),
+            notes: dto.notes,
+          },
+          include: loanInclude,
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action:
+            dto.status === LoanStatus.Closed && before.status !== LoanStatus.Closed
+              ? AUDIT_ACTIONS.loan.closed
+              : AUDIT_ACTIONS.loan.updated,
+          resourceType: AuditResourceType.vehicle_loan,
+          resourceId: loanId,
+          before: before as unknown as Record<string, unknown>,
+          after: next as unknown as Record<string, unknown>,
+        });
+        return next;
+      }),
+    );
 
     return this.toVehicleLoan(updated);
   }
 
-  async deleteLoan(userId: string, loanId: string) {
+  async deleteLoan(userId: string, loanId: string, expectedRevision?: number) {
     const loan = await this.getOwnedLoan(userId, loanId);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.vehicleLoan.delete({ where: { id: loanId } });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.loan.deleted,
-        resourceType: AuditResourceType.vehicle_loan,
-        resourceId: loanId,
-        before: loan as unknown as Record<string, unknown>,
-      });
-    });
+    const deletedAt = new Date();
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.attachment.updateMany({ where: { vehicleLoanId: loanId }, data: { deletedAt } });
+        await tx.vehicleLoan.update({
+          where: atRevision(loanId, expectedRevision),
+          data: { deletedAt },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.loan.deleted,
+          resourceType: AuditResourceType.vehicle_loan,
+          resourceId: loanId,
+          before: loan as unknown as Record<string, unknown>,
+        });
+      }),
+    );
     return { id: loanId, deleted: true };
   }
 
@@ -328,6 +352,7 @@ export class VehicleLoansService {
       status: loan.status as LoanStatus,
       closedAt: loan.closedAt ? loan.closedAt.toISOString() : null,
       notes: loan.notes ?? undefined,
+      revision: loan.revision,
       createdAt: loan.createdAt.toISOString(),
       updatedAt: loan.updatedAt.toISOString(),
       totalInterest: Number(summary.totalInterest.toFixed(2)),

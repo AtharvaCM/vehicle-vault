@@ -3,6 +3,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { FuelLog } from '@vehicle-vault/shared';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { createOnce } from '../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../common/sync/expected-revision';
 import { AuditService } from '../audit/audit.service';
 import { ProductEventsService } from '../product-events/product-events.service';
 import { AUDIT_ACTIONS } from '../audit/audit.actions';
@@ -36,6 +38,13 @@ export class FuelLogsService {
     return logs.map((log) => this.toFuelLog(log));
   }
 
+  /** For the sync feed, which has already checked that the user may open them. */
+  async getFuelLogsByIds(ids: string[]) {
+    if (ids.length === 0) return [];
+    const logs = await this.prisma.fuelLog.findMany({ where: { id: { in: ids } } });
+    return logs.map((log) => this.toFuelLog(log));
+  }
+
   async getFuelLogById(userId: string, logId: string) {
     const log = await this.prisma.fuelLog.findFirst({
       where: {
@@ -54,9 +63,23 @@ export class FuelLogsService {
   async createFuelLog(userId: string, vehicleId: string, dto: CreateFuelLogDto) {
     await this.access.assertEditor(userId, vehicleId);
 
-    const log = await this.prisma.$transaction(async (tx) => {
+    const log = await createOnce({
+      id: dto.id,
+      find: async (id) => {
+        const row = await this.prisma.withDeleted.fuelLog.findUnique({ where: { id } });
+        return row && { row, deletedAt: row.deletedAt, isSameRecord: row.vehicleId === vehicleId };
+      },
+      create: () => this.insertFuelLog(userId, vehicleId, dto),
+    });
+
+    return this.toFuelLog(log);
+  }
+
+  private insertFuelLog(userId: string, vehicleId: string, dto: CreateFuelLogDto) {
+    return this.prisma.$transaction(async (tx) => {
       const created = await tx.fuelLog.create({
         data: {
+          ...(dto.id ? { id: dto.id } : {}),
           vehicleId,
           date: new Date(dto.date),
           odometer: dto.odometer,
@@ -81,8 +104,6 @@ export class FuelLogsService {
       await this.productEvents.recordFirst(tx, { name: 'first_fuel_logged', userId, vehicleId });
       return created;
     });
-
-    return this.toFuelLog(log);
   }
 
   async createBulkFuelLogs(userId: string, vehicleId: string, dtos: CreateFuelLogDto[]) {
@@ -125,7 +146,12 @@ export class FuelLogsService {
     });
   }
 
-  async updateFuelLog(userId: string, logId: string, dto: UpdateFuelLogDto) {
+  async updateFuelLog(
+    userId: string,
+    logId: string,
+    dto: UpdateFuelLogDto,
+    expectedRevision?: number,
+  ) {
     const log = await this.prisma.fuelLog.findFirst({
       where: {
         id: logId,
@@ -138,40 +164,42 @@ export class FuelLogsService {
     }
     await this.access.assertEditor(userId, log.vehicleId);
 
-    const updatedLog = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.fuelLog.update({
-        where: { id: logId },
-        data: {
-          date: dto.date ? new Date(dto.date) : undefined,
-          odometer: dto.odometer,
-          quantity: dto.quantity,
-          price: dto.price,
-          totalCost: dto.totalCost,
-          isFullTank: dto.isFullTank,
-          paymentMethod: dto.paymentMethod,
-          location: dto.location,
-          notes: dto.notes,
-        },
-      });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.fuel.updated,
-        resourceType: AuditResourceType.fuel_log,
-        resourceId: logId,
-        before: log as unknown as Record<string, unknown>,
-        after: updated as unknown as Record<string, unknown>,
-      });
-      if (dto.odometer !== undefined) {
-        await this.bumpVehicleOdometer(tx, log.vehicleId as string, dto.odometer);
-      }
-      return updated;
-    });
+    const updatedLog = await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        const updated = await tx.fuelLog.update({
+          where: atRevision(logId, expectedRevision),
+          data: {
+            date: dto.date ? new Date(dto.date) : undefined,
+            odometer: dto.odometer,
+            quantity: dto.quantity,
+            price: dto.price,
+            totalCost: dto.totalCost,
+            isFullTank: dto.isFullTank,
+            paymentMethod: dto.paymentMethod,
+            location: dto.location,
+            notes: dto.notes,
+          },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.fuel.updated,
+          resourceType: AuditResourceType.fuel_log,
+          resourceId: logId,
+          before: log as unknown as Record<string, unknown>,
+          after: updated as unknown as Record<string, unknown>,
+        });
+        if (dto.odometer !== undefined) {
+          await this.bumpVehicleOdometer(tx, log.vehicleId as string, dto.odometer);
+        }
+        return updated;
+      }),
+    );
 
     return this.toFuelLog(updatedLog);
   }
 
-  async deleteFuelLog(userId: string, logId: string) {
+  async deleteFuelLog(userId: string, logId: string, expectedRevision?: number) {
     const log = await this.prisma.fuelLog.findFirst({
       where: {
         id: logId,
@@ -184,17 +212,22 @@ export class FuelLogsService {
     }
     await this.access.assertEditor(userId, log.vehicleId);
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.fuelLog.delete({ where: { id: logId } });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.fuel.deleted,
-        resourceType: AuditResourceType.fuel_log,
-        resourceId: logId,
-        before: log as unknown as Record<string, unknown>,
-      });
-    });
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.fuelLog.update({
+          where: atRevision(logId, expectedRevision),
+          data: { deletedAt: new Date() },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.fuel.deleted,
+          resourceType: AuditResourceType.fuel_log,
+          resourceId: logId,
+          before: log as unknown as Record<string, unknown>,
+        });
+      }),
+    );
 
     return {
       id: logId,
@@ -238,6 +271,7 @@ export class FuelLogsService {
       paymentMethod: log.paymentMethod ?? undefined,
       location: log.location ?? undefined,
       notes: log.notes ?? undefined,
+      revision: log.revision,
       createdAt: log.createdAt.toISOString(),
       updatedAt: log.updatedAt.toISOString(),
     };

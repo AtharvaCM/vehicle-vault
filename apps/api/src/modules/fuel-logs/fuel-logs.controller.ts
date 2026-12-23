@@ -17,6 +17,7 @@ import type { FuelReceiptExtractionDraft } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/auth/guards/jwt-auth.guard';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { UuidRouteParamPipe } from '../../common/pipes/uuid-route-param.pipe';
 import { ExtractionService } from '../extraction/extraction.service';
 import { BulkCreateFuelLogDto } from './dto/bulk-create-fuel-log.dto';
@@ -92,15 +93,17 @@ export class FuelLogsController {
     @CurrentUser('id') userId: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
     @Body() dto: UpdateFuelLogDto,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.fuelLogsService.updateFuelLog(userId, id, dto);
+    return this.fuelLogsService.updateFuelLog(userId, id, dto, expectedRevision);
   }
 
   @Delete(':id')
   async delete(
     @CurrentUser('id') userId: string,
     @Param('id', new UuidRouteParamPipe()) id: string,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.fuelLogsService.deleteFuelLog(userId, id);
+    return this.fuelLogsService.deleteFuelLog(userId, id, expectedRevision);
   }
 }

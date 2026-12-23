@@ -133,6 +133,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         return 'BAD_REQUEST';
       case HttpStatus.CONFLICT:
         return 'CONFLICT';
+      case HttpStatus.GONE:
+        return 'GONE';
+      case HttpStatus.PRECONDITION_FAILED:
+        return 'PRECONDITION_FAILED';
       case HttpStatus.NOT_FOUND:
         return 'NOT_FOUND';
       case HttpStatus.UNAUTHORIZED:
