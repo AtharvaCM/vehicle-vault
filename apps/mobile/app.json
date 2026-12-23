@@ -76,12 +76,14 @@
               "targetCellHeight": 2,
               "resizeMode": "horizontal|vertical",
               "widgetFeatures": "reconfigurable",
-              "updatePeriodMillis": 0
+              "updatePeriodMillis": 0,
+              "previewImage": "./assets/widget-preview.png"
             }
           ]
         }
       ],
-      "./plugins/withSharedNdk.js"
+      "./plugins/withSharedNdk.js",
+      "./plugins/withLinkOnRestart.js"
     ]
   }
 }

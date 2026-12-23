@@ -1,3 +1,4 @@
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import type { WidgetConfigurationScreenProps } from 'react-native-android-widget';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -26,6 +27,7 @@ export function WidgetSetupScreen({
 
   return (
     <SafeAreaProvider>
+      <StatusBar style="auto" />
       {vehicles === undefined ? null : (
         <Screen padTop>
           <Text variant="title" accessibilityRole="header">

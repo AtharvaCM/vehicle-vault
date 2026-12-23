@@ -68,7 +68,7 @@ export function FuelWidget({
         )}
         {isTall && vehicle ? <Line palette={palette} text={vehicle.name} strong /> : null}
         {isTall && vehicle?.lastFill && size.height >= 130 ? (
-          <Line palette={palette} text={`Last ${vehicle.lastFill}`} />
+          <Line palette={palette} text={`${isCharge ? 'Charged' : 'Filled'} ${vehicle.lastFill}`} />
         ) : null}
       </FlexWidget>
       <FlexWidget
