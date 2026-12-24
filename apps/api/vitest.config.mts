@@ -13,5 +13,8 @@ export default defineConfig({
     include: ['src/**/*.spec.ts'],
     mockReset: true,
     restoreMocks: true,
+    // Real password hashing takes half a second alone, and many times that when
+    // the web and mobile suites run beside it.
+    testTimeout: 20_000,
   },
 });
