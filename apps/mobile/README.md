@@ -25,6 +25,6 @@ After changing `app.json`, `plugins/` or a native dependency, delete `android/` 
 
 ## Before it can be released
 
-- **Deploy the API first.** The app needs the `offline_sync` and `reminder_sync` migrations and `/api/sync/changes`.
+- **Deploy the API first.** The app needs the `offline_sync`, `reminder_sync` and `service_record_sync` migrations and `/api/sync/changes`.
 - **Google sign-in** needs an Android OAuth client (package `app.vehiclevault.mobile`, the signing key's SHA-1) in the same Google Cloud project as the web client, and `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` set to the web client's id.
 - **A signing key**, and `EXPO_PUBLIC_API_BASE_URL` over https. Release builds have no default and refuse plain http.

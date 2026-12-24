@@ -24,6 +24,13 @@ import {
   reminderShape,
   type ServerReminder,
 } from './reminderRow';
+import {
+  type LocalService,
+  type ServerService,
+  type ServiceEntry,
+  type ServiceRow,
+  serviceShape,
+} from './serviceRow';
 import { SyncedTable } from './syncedTable';
 
 export { ACCESS_LOST } from './syncedTable';
@@ -34,7 +41,7 @@ export type LocalVehicle = Vehicle & {
   /** The highest reading known here: the server's, or a fill-up it has not seen. */
   latestOdometer: number;
   lastFill: { date: string; price: number } | null;
-  /** Fill-ups, reminders, papers and files not sent yet. */
+  /** Fill-ups, reminders, services, papers and files not sent yet. */
   unsentCount: number;
 };
 
@@ -42,9 +49,10 @@ export type ChangesPage = {
   vehicles: { vehicle: Vehicle; role: VehicleRole }[];
   fuelLogs: ServerFuelLog[];
   reminders: ServerReminder[];
+  services: ServerService[];
   papers: ServerPaper[];
   files: ServerFile[];
-  deleted: { fuelLogs: string[]; reminders: string[]; papers: string[]; files: string[] };
+  deleted: Record<'fuelLogs' | 'reminders' | 'services' | 'papers' | 'files', string[]>;
   /** Every vehicle the user can open; any other goes. */
   vehicleIds: string[];
   cursor: string;
@@ -76,6 +84,7 @@ const VEHICLES = `
       ORDER BY date DESC, odometer DESC LIMIT 1) AS last_price,
     (SELECT COUNT(*) FROM fuel_logs f WHERE f.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM reminders r WHERE r.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM services s WHERE s.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM papers p WHERE p.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM paper_files f JOIN papers p ON p.id = f.paper_id
           WHERE p.vehicle_id = v.id AND p.deleted = 0 AND f.dirty = 1) AS unsent
@@ -90,6 +99,7 @@ export class LocalStore {
 
   readonly fuelLogs: SyncedTable<FuelEntry, FuelLogRow>;
   readonly reminders: SyncedTable<ReminderEntry, ReminderRow>;
+  readonly services: SyncedTable<ServiceEntry, ServiceRow>;
   readonly papers: SyncedTable<PaperEntry, PaperRow>;
   readonly files: PaperFiles;
 
@@ -100,6 +110,7 @@ export class LocalStore {
     const lock = this.write.bind(this);
     this.fuelLogs = new SyncedTable(db, lock, fuelLogShape, () => this.dropEmptyLostVehicles());
     this.reminders = new SyncedTable(db, lock, reminderShape, () => this.dropEmptyLostVehicles());
+    this.services = new SyncedTable(db, lock, serviceShape, () => this.dropEmptyLostVehicles());
     this.papers = new SyncedTable(db, lock, paperShape, async (id) => {
       await this.files.removeOf(id);
       await this.dropEmptyLostVehicles();
@@ -161,6 +172,9 @@ export class LocalStore {
   listReminders = (vehicleId: string): Promise<LocalReminder[]> =>
     this.reminders.list(vehicleId, 'completed_at DESC, rowid DESC');
 
+  listServices = (vehicleId: string): Promise<LocalService[]> =>
+    this.services.list(vehicleId, 'date DESC, odometer DESC, rowid DESC');
+
   async counts(): Promise<SyncCounts> {
     const row = await this.db.getFirstAsync<{ unsent: number; attention: number }>(
       `SELECT COUNT(*) AS unsent, COALESCE(SUM(needs_user), 0) AS attention FROM (
@@ -168,6 +182,8 @@ export class LocalStore {
            FROM fuel_logs WHERE dirty = 1
          UNION ALL
          SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM reminders WHERE dirty = 1
+         UNION ALL
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM services WHERE dirty = 1
          UNION ALL
          SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM papers WHERE dirty = 1
          UNION ALL
@@ -183,6 +199,7 @@ export class LocalStore {
   async onlyFillUpsUnsent(): Promise<boolean> {
     const row = await this.db.getFirstAsync<{ other: number }>(
       `SELECT (SELECT COUNT(*) FROM reminders WHERE dirty = 1)
+         + (SELECT COUNT(*) FROM services WHERE dirty = 1)
          + (SELECT COUNT(*) FROM papers WHERE dirty = 1)
          + (SELECT COUNT(*) FROM paper_files WHERE dirty = 1) AS other`,
       [],
@@ -212,10 +229,12 @@ export class LocalStore {
       }
       for (const log of page.fuelLogs) await this.fuelLogs.applyFromServer(log);
       for (const reminder of page.reminders) await this.reminders.applyFromServer(reminder);
+      for (const service of page.services) await this.services.applyFromServer(service);
       for (const paper of page.papers) await this.papers.applyFromServer(paper);
       for (const file of page.files) await this.files.applyFromServer(file);
       for (const id of page.deleted.fuelLogs) await this.fuelLogs.remove(id);
       for (const id of page.deleted.reminders) await this.reminders.remove(id);
+      for (const id of page.deleted.services) await this.services.remove(id);
       for (const id of page.deleted.papers) await this.papers.remove(id);
       for (const id of page.deleted.files) await this.files.remove(id);
       await this.applyAccess(page.vehicleIds);
@@ -235,6 +254,7 @@ export class LocalStore {
       await this.db.runAsync('DELETE FROM paper_files WHERE dirty = 0', []);
       await this.db.runAsync('DELETE FROM fuel_logs WHERE dirty = 0', []);
       await this.db.runAsync('DELETE FROM reminders WHERE dirty = 0', []);
+      await this.db.runAsync('DELETE FROM services WHERE dirty = 0', []);
       await this.db.runAsync(
         `DELETE FROM papers WHERE dirty = 0 AND NOT (${paperShape.keepWhenLost})`,
         [],
@@ -246,7 +266,15 @@ export class LocalStore {
   /** Forgets everything, at sign-out. */
   async wipe(): Promise<void> {
     await this.transaction(async () => {
-      for (const table of ['fuel_logs', 'reminders', 'papers', 'paper_files', 'vehicles', 'meta']) {
+      for (const table of [
+        'fuel_logs',
+        'reminders',
+        'services',
+        'papers',
+        'paper_files',
+        'vehicles',
+        'meta',
+      ]) {
         await this.db.runAsync(`DELETE FROM ${table}`, []);
       }
     });
@@ -264,6 +292,7 @@ export class LocalStore {
     );
     await this.fuelLogs.applyAccess(open);
     await this.reminders.applyAccess(open);
+    await this.services.applyAccess(open);
     await this.papers.applyAccess(open);
     await this.dropEmptyLostVehicles();
   }
@@ -273,6 +302,7 @@ export class LocalStore {
       `DELETE FROM vehicles WHERE access_lost = 1
          AND id NOT IN (SELECT vehicle_id FROM fuel_logs)
          AND id NOT IN (SELECT vehicle_id FROM reminders)
+         AND id NOT IN (SELECT vehicle_id FROM services)
          AND id NOT IN (SELECT vehicle_id FROM papers)`,
       [],
     );

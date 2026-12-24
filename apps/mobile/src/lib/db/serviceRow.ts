@@ -1,0 +1,136 @@
+import {
+  type MaintenanceCategory,
+  type MaintenanceRecord,
+  MaintenanceRecordStatus,
+} from '@vehicle-vault/shared';
+
+import type { LocalRecord, ServerRecord, SyncColumns, TableShape } from './syncedTable';
+
+/** One line of the bill. */
+export type ServiceItem = {
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+  total: number | null;
+};
+
+/** What the web app can record and this one only shows. Never sent, so never changed from here. */
+export type ServiceDetails = {
+  /** Read from a bill, and not yet confirmed on the web. */
+  isDraft: boolean;
+  invoiceNumber: string | null;
+  items: ServiceItem[];
+};
+
+export type ServiceEntry = {
+  category: MaintenanceCategory;
+  date: string;
+  odometer: number;
+  totalCost: number;
+  workshop: string | null;
+  notes: string | null;
+  /** When the workshop said to come back. The server makes a reminder of it. */
+  nextDueDate: string | null;
+  nextDueOdometer: number | null;
+  details: ServiceDetails;
+};
+
+export type ServerService = ServerRecord<ServiceEntry>;
+export type LocalService = LocalRecord<ServiceEntry>;
+
+export type ServiceRow = SyncColumns & {
+  category: string;
+  date: string;
+  odometer: number;
+  total_cost: number;
+  workshop: string | null;
+  notes: string | null;
+  next_due_date: string | null;
+  next_due_odometer: number | null;
+  details: string;
+};
+
+export const NO_DETAILS: ServiceDetails = { isDraft: false, invoiceNumber: null, items: [] };
+
+export function serviceFromApi(record: MaintenanceRecord): ServerService {
+  return {
+    id: record.id,
+    vehicleId: record.vehicleId,
+    revision: record.revision ?? 0,
+    category: record.category,
+    date: record.serviceDate,
+    odometer: record.odometer,
+    totalCost: record.totalCost,
+    workshop: record.workshopName ?? null,
+    notes: record.notes ?? null,
+    nextDueDate: record.nextDueDate ?? null,
+    nextDueOdometer: record.nextDueOdometer ?? null,
+    details: {
+      isDraft: record.status === MaintenanceRecordStatus.Draft,
+      invoiceNumber: record.invoiceNumber ?? null,
+      items: (record.lineItems ?? []).map((item) => ({
+        name: item.name,
+        quantity: item.quantity ?? null,
+        unit: item.unit ?? null,
+        total: item.lineTotal ?? null,
+      })),
+    },
+  };
+}
+
+/** Nulls and all, so that what is cleared here is cleared there. The bill's lines stay as they are. */
+export function serviceBody({ date, workshop, details: _details, ...entry }: ServiceEntry) {
+  return { ...entry, serviceDate: date, workshopName: workshop };
+}
+
+const sameTime = (a: string | null, b: string | null) =>
+  a === null || b === null ? a === b : Date.parse(a) === Date.parse(b);
+const sameText = (a: string | null, b: string | null) =>
+  (a?.trim() || null) === (b?.trim() || null);
+
+export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
+  table: 'services',
+  columns: [
+    'category',
+    'date',
+    'odometer',
+    'total_cost',
+    'workshop',
+    'notes',
+    'next_due_date',
+    'next_due_odometer',
+    'details',
+  ],
+  params: (entry) => [
+    entry.category,
+    entry.date,
+    entry.odometer,
+    entry.totalCost,
+    entry.workshop,
+    entry.notes,
+    entry.nextDueDate,
+    entry.nextDueOdometer,
+    JSON.stringify(entry.details),
+  ],
+  entryOf: (row) => ({
+    category: row.category as MaintenanceCategory,
+    date: row.date,
+    odometer: row.odometer,
+    totalCost: row.total_cost,
+    workshop: row.workshop,
+    notes: row.notes,
+    nextDueDate: row.next_due_date,
+    nextDueOdometer: row.next_due_odometer,
+    details: JSON.parse(row.details) as ServiceDetails,
+  }),
+  // Of what can be changed here; the rest is the server's to say.
+  isSame: (a, b) =>
+    a.category === b.category &&
+    sameTime(a.date, b.date) &&
+    a.odometer === b.odometer &&
+    a.totalCost === b.totalCost &&
+    sameText(a.workshop, b.workshop) &&
+    sameText(a.notes, b.notes) &&
+    sameTime(a.nextDueDate, b.nextDueDate) &&
+    a.nextDueOdometer === b.nextDueOdometer,
+};

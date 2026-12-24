@@ -1,5 +1,6 @@
 import {
   FuelLogSchema,
+  MaintenanceRecordSchema,
   ReminderSchema,
   SyncChangesSchema,
   VehicleDocumentSchema,
@@ -18,12 +19,13 @@ import {
   reminderFromApi,
   reminderUpdate,
 } from '../db/reminderRow';
+import { serviceBody, type ServiceEntry, serviceFromApi } from '../db/serviceRow';
 import type { PendingChange, ServerRecord, SyncColumns, SyncedTable } from '../db/syncedTable';
 
 export type SyncOutcome = 'done' | 'offline' | 'signed-out' | 'failed';
 
 /**
- * Reminders, papers and files are read one by one, and deletions of anything are
+ * Reminders, services, papers and files are read one by one, and deletions of anything are
  * let in, so a new kind of paper or record cannot stop an old app from syncing.
  */
 const PageSchema = SyncChangesSchema.pick({
@@ -34,6 +36,7 @@ const PageSchema = SyncChangesSchema.pick({
   hasMore: true,
 }).extend({
   reminders: z.array(z.unknown()),
+  serviceRecords: z.array(z.unknown()),
   documents: z.array(z.unknown()),
   attachments: z.array(z.unknown()),
   deleted: z.array(z.object({ type: z.string(), id: z.string() })),
@@ -68,6 +71,16 @@ const reminderRoute: Route<ReminderEntry> = {
   path: ({ id }) => `/reminders/${id}`,
   updateBody: reminderUpdate,
   read: (answer) => reminderFromApi(ReminderSchema.parse(answer)),
+};
+
+const serviceRoute: Route<ServiceEntry> = {
+  create: ({ vehicleId, entry }) => ({
+    path: `/vehicles/${vehicleId}/maintenance-records`,
+    body: serviceBody(entry),
+  }),
+  path: ({ id }) => `/maintenance-records/${id}`,
+  updateBody: serviceBody,
+  read: (answer) => serviceFromApi(MaintenanceRecordSchema.parse(answer)),
 };
 
 const documentsOf = (vehicleId: string) => `/vehicles/${vehicleId}/documents`;
@@ -124,6 +137,7 @@ export class SyncEngine {
         await this.push(this.store.papers, paperRoute);
         // After papers, so that a renewal added with its paper finds it there.
         await this.push(this.store.reminders, reminderRoute);
+        await this.push(this.store.services, serviceRoute);
         await this.pushFiles();
         await this.pull();
         await this.store.markSynced(new Date().toISOString());
@@ -291,11 +305,13 @@ export class SyncEngine {
         })),
         fuelLogs: page.fuelLogs.map(fromApi),
         reminders: known(ReminderSchema, page.reminders).map(reminderFromApi),
+        services: known(MaintenanceRecordSchema, page.serviceRecords).map(serviceFromApi),
         papers: known(VehicleDocumentSchema, page.documents).map(paperFromApi),
         files: known(FileSchema, page.attachments).flatMap(fileFromApi),
         deleted: {
           fuelLogs: deletedIds(page, 'fuel_log'),
           reminders: deletedIds(page, 'reminder'),
+          services: deletedIds(page, 'service_record'),
           papers: deletedIds(page, 'document'),
           files: deletedIds(page, 'attachment'),
         },

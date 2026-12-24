@@ -1,0 +1,43 @@
+# With no signal: the history and its bill are there, and a new service is saved.
+# When the signal is back it goes out, and the server makes the reminder it asks for.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Service history.*Last: Periodic service, 10 Jun 2026.*'
+- tapOn: 'Periodic service.*9,800 km.*6,450.*'
+- assertVisible: 'HMP/2291'
+- assertVisible: 'Engine oil, 3.5 L'
+- back
+- tapOn: 'Add a service'
+- tapOn: 'Battery'
+- tapOn:
+    id: 'odometer'
+- inputText: '12150'
+- hideKeyboard
+- tapOn:
+    id: 'totalCost'
+- inputText: '5200'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'nextDueOdometer'
+    centerElement: true
+- tapOn:
+    id: 'nextDueOdometer'
+- inputText: '42150'
+- hideKeyboard
+- tapOn: 'Save'
+- assertVisible: 'Battery.*12,150 km.*5,200.*not sent yet.*'
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    notVisible: '.*not sent yet.*'
+    timeout: 60000
+- assertVisible: 'Battery.*12,150 km.*'
+- back
+- tapOn: 'Reminders.*'
+- assertVisible: 'Battery due.*Due at 42,150 km.*'
