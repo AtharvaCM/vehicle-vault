@@ -48,6 +48,22 @@ describe('SyncEngine', () => {
     return id;
   };
 
+  // As the web once stored a field left empty.
+  it('takes in records whose optional text is blank', async () => {
+    const id = await addSynced();
+    server.editElsewhere(id, { notes: '', location: ' ', paymentMethod: '', odometer: 12_600 });
+    server.addReminderElsewhere({ id: randomUUID(), title: 'Tyres', notes: '' });
+
+    expect(await engine.sync()).toBe('done');
+    expect(await store.getFuelLog(id)).toMatchObject({
+      odometer: 12_600,
+      notes: null,
+      location: null,
+      paymentMethod: null,
+    });
+    expect(await store.reminders.listAll()).toMatchObject([{ title: 'Tyres', notes: null }]);
+  });
+
   it('fetches vehicles, and sends a fill-up saved offline', async () => {
     expect(await store.listVehicles()).toMatchObject([{ id: VEHICLE_ID, role: 'owner' }]);
     const id = await add();
