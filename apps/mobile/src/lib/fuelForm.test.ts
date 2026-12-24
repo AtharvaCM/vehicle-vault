@@ -15,6 +15,7 @@ describe('readFuelForm', () => {
     expect(readFuelForm(filled, FuelType.Petrol)).toEqual({
       entry: {
         date,
+        density: null,
         totalCost: 2090,
         quantity: 20.5,
         odometer: 12_500,
@@ -55,6 +56,15 @@ describe('readFuelForm', () => {
   ])('refuses %s of %s', (field, value, message) => {
     expect(readFuelForm({ ...filled, [field]: value }, FuelType.Petrol)).toMatchObject({
       errors: { [field]: message },
+    });
+  });
+
+  it('takes a density in kg/m³, and refuses one that is not', () => {
+    expect(readFuelForm({ ...filled, density: '748.2' }, FuelType.Petrol)).toMatchObject({
+      entry: { density: 748.2 },
+    });
+    expect(readFuelForm({ ...filled, density: '7482' }, FuelType.Petrol)).toMatchObject({
+      errors: { density: expect.stringContaining('kg/m³') },
     });
   });
 });

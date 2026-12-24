@@ -13,6 +13,7 @@ import { kilometres, money, shortDate, vehicleName } from '../lib/format';
 import { itemWords, nextDueWords, SERVICE_NAMES, serviceLine } from '../lib/services';
 import type { RootParams } from '../navigation/types';
 import { useService, useVehicle } from '../state/account';
+import { FilesSection } from './FilesSection';
 import { SyncNotice } from './SyncNotice';
 import { useSave } from './useSave';
 
@@ -49,7 +50,7 @@ function ServiceView({
   const nextDue = nextDueWords(service);
 
   const remove = () =>
-    Alert.alert('Delete this service?', 'This cannot be undone.', [
+    Alert.alert('Delete this service?', 'Its photos and PDFs go too. This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -113,6 +114,13 @@ function ServiceView({
           ))}
         </View>
       ) : null}
+
+      <FilesSection
+        ownerId={id}
+        photoName="Bill.jpg"
+        mayEdit={mayEdit}
+        invitation="No photo of the bill yet. Add one to keep it with the service."
+      />
 
       {mayEdit && !isDraft ? (
         <Button

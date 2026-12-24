@@ -1,5 +1,5 @@
 // One account with two vehicles, one of which has been filled up before, and has a
-// policy with its PDF, a reminder that repeats and a service.
+// policy with its PDF, a reminder that repeats and a service. The other has a reminder.
 const { API_URL, SEED_EMAIL: email, SEED_PASSWORD: password } = process.env;
 
 async function post(path, body, token) {
@@ -31,7 +31,7 @@ const creta = await post(
   },
   accessToken,
 );
-await post(
+const ather = await post(
   '/vehicles',
   {
     registrationNumber: 'KA01EV2024',
@@ -54,6 +54,12 @@ await post(
 await post(
   `/vehicles/${creta.id}/reminders`,
   { title: 'Engine oil change', type: 'service', dueOdometer: 12_500, repeatEveryKm: 10_000 },
+  accessToken,
+);
+
+await post(
+  `/vehicles/${ather.id}/reminders`,
+  { title: 'Belt check', type: 'service', dueOdometer: 3_500, repeatEveryKm: 5_000 },
   accessToken,
 );
 

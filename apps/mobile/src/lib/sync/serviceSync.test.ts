@@ -20,6 +20,7 @@ const oil: ServiceEntry = {
   nextDueDate: null,
   nextDueOdometer: 22_050,
   details: NO_DETAILS,
+  reminderId: null,
 };
 const NONE = { unsent: 0, needsAttention: 0 };
 
@@ -171,5 +172,104 @@ describe('SyncEngine, for services', () => {
     await add();
     await store.wipe();
     expect(await store.listServices(VEHICLE_ID)).toEqual([]);
+  });
+
+  describe('with a photo of the bill', () => {
+    const addBill = async (serviceId: string) => {
+      const id = randomUUID();
+      await store.files.add(serviceId, {
+        id,
+        name: 'Bill.jpg',
+        mimeType: 'image/jpeg',
+        size: 1000,
+        uri: 'file:///cache/photo.jpg',
+      });
+      return id;
+    };
+
+    it('sends the service, then the photo', async () => {
+      const id = await add();
+      const fileId = await addBill(id);
+      expect(await store.counts()).toEqual({ unsent: 2, needsAttention: 0 });
+      expect(await store.getVehicle(VEHICLE_ID)).toMatchObject({ unsentCount: 2 });
+
+      await engine.sync();
+      expect(server.calls.slice(0, 2)).toEqual([
+        `POST /vehicles/${VEHICLE_ID}/maintenance-records`,
+        `POST /maintenance-records/${id}/attachments`,
+      ]);
+      expect(server.live('attachment')).toMatchObject([{ id: fileId, maintenanceRecordId: id }]);
+      expect(await store.counts()).toEqual(NONE);
+    });
+
+    it('shows a service as unsent while its photo is', async () => {
+      const id = await add();
+      await engine.sync();
+      await addBill(id);
+      expect(await store.listServices(VEHICLE_ID)).toMatchObject([{ id, isUnsent: true }]);
+    });
+
+    it('takes the photo away with the service', async () => {
+      const id = await add();
+      await addBill(id);
+      await engine.sync();
+      await store.services.delete(id);
+      await engine.sync();
+      expect(await store.files.list(id)).toEqual([]);
+      expect(server.live('attachment')).toEqual([]);
+    });
+
+    it('leaves a bill added elsewhere on the server until it is opened', async () => {
+      const [id, fileId] = [randomUUID(), randomUUID()];
+      server.addServiceElsewhere({ id });
+      server.addFileElsewhere(fileId, id);
+      await engine.sync();
+      const [file] = await store.files.list(id);
+      expect(file).toMatchObject({ id: fileId, uri: null });
+      await engine.fetchFile(file!);
+      expect((await store.files.list(id))[0]!.uri).toContain(fileId);
+    });
+  });
+
+  describe('logged for a reminder', () => {
+    let reminderId: string;
+    const isDone = async () => (await store.getReminder(reminderId))!.completedAt !== null;
+
+    beforeEach(async () => {
+      reminderId = randomUUID();
+      server.addReminderElsewhere({ id: reminderId, title: 'Engine oil due', dueDate: oil.date });
+      await engine.sync();
+      server.calls = [];
+    });
+
+    it('shows the reminder as done at once, and has the server complete it', async () => {
+      await add({ reminderId });
+      expect(await store.getReminder(reminderId)).toMatchObject({ completedAt: oil.date });
+      expect(await store.listAllReminders()).toMatchObject([{ completedAt: oil.date }]);
+      await engine.sync();
+      expect(server.live('reminder')).toMatchObject([{ completedAt: oil.date }]);
+      expect(await store.reminders.get(reminderId)).toMatchObject({ completedAt: oil.date });
+      expect(await store.counts()).toEqual(NONE);
+    });
+
+    it('opens the reminder again when the service is deleted, or refused', async () => {
+      const id = await add({ reminderId });
+      await store.services.delete(id);
+      expect(await isDone()).toBe(false);
+
+      await add({ reminderId });
+      server.faults = [new ApiError(400, 'No.')];
+      await engine.sync();
+      expect(await isDone()).toBe(false);
+    });
+
+    it('still sends the service when the reminder was deleted elsewhere', async () => {
+      await add({ reminderId });
+      server.editElsewhere(reminderId, { deleted: true });
+      await engine.sync();
+      await engine.sync();
+      expect(server.live('service_record')).toHaveLength(1);
+      expect(await store.counts()).toEqual(NONE);
+    });
   });
 });

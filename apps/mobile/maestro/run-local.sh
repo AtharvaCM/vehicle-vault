@@ -68,6 +68,7 @@ export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:$DB_PORT/vehicle_v
 export DIRECT_URL=$DATABASE_URL NODE_ENV=test PORT=$API_PORT JWT_EXPIRES_IN=15m
 export FRONTEND_ORIGIN=http://localhost:5173 JWT_SECRET=local-only-secret-local-only-secret
 export ATTACHMENT_STORAGE_BACKEND=local ATTACHMENT_LOCAL_STORAGE_PATH=$work_dir/uploads
+export GEMINI_API_KEY=local-fake # Its answers come from fake-gemini.mjs.
 
 docker run -d --name "$CONTAINER" -p "127.0.0.1:$DB_PORT:5432" \
   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=vehicle_vault postgres:16-alpine >/dev/null
@@ -76,7 +77,7 @@ until docker exec "$CONTAINER" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 
 
 (cd "$api_dir" && pnpm build && pnpm exec prisma migrate deploy --schema prisma/schema.prisma) \
   >"$work_dir/build.log" 2>&1 || { tail -30 "$work_dir/build.log" >&2; exit 1; }
-(cd "$work_dir" && exec node "$api_dir/dist/src/main.js") >"$work_dir/api.log" 2>&1 &
+(cd "$work_dir" && exec node --import "$app_dir/maestro/fake-gemini.mjs" "$api_dir/dist/src/main.js") >"$work_dir/api.log" 2>&1 &
 pids+=($!)
 wait_for "http://127.0.0.1:$API_PORT/api/health" 60 "$work_dir/api.log"
 API_URL=http://127.0.0.1:$API_PORT/api node maestro/seed.mjs
@@ -89,6 +90,10 @@ if [[ ! -f $apk ]]; then
 fi
 adb uninstall "$APP_ID" >/dev/null 2>&1 || true
 adb install -r "$apk" >/dev/null
+# A picture for the gallery. Maestro's own addMedia takes none from outside its folder.
+adb push assets/icon.png /sdcard/Pictures/vv-flow.png >/dev/null
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+  -d file:///sdcard/Pictures/vv-flow.png >/dev/null
 
 # CI mode turns off reloading on edits, which --keep is there for.
 [[ ${1:-} == --keep ]] || export CI=1

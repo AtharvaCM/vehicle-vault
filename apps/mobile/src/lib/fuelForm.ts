@@ -9,6 +9,8 @@ export type FuelFormValues = {
   quantity: string;
   odometer: string;
   price: string | null;
+  /** In kg/m³, as the pump shows it. */
+  density: string;
   isFullTank: boolean;
   date: string;
   location: string;
@@ -50,6 +52,11 @@ const schema = z.object({
   price: z
     .number({ error: 'Enter the price per unit' })
     .positive('Price per unit must be more than 0'),
+  density: z
+    .number({ error: 'Enter the density in kg/m³' })
+    .positive('Density must be more than 0')
+    .max(2000, 'Enter the density in kg/m³, about 750 for petrol')
+    .nullable(),
   location: optionalText(120, 'Keep the station under 120 characters'),
   paymentMethod: optionalText(40, 'Keep the payment under 40 characters'),
   notes: optionalText(10_000, 'Keep the notes shorter'),
@@ -66,6 +73,7 @@ export function readFuelForm(
     quantity: parseNumber(values.quantity),
     odometer: parseNumber(values.odometer),
     price,
+    density: values.density.trim() ? parseNumber(values.density) : null,
   });
 
   if (!result.success) {
@@ -93,6 +101,7 @@ export function formFrom(entry: FuelEntry): FuelFormValues {
     ...typed,
     odometer: String(entry.odometer),
     price: computedPrice(typed) === entry.price ? null : String(entry.price),
+    density: entry.density === null ? '' : String(entry.density),
     isFullTank: entry.isFullTank ?? true,
     date: entry.date,
     location: entry.location ?? '',
@@ -106,6 +115,7 @@ export const emptyForm = (date: string): FuelFormValues => ({
   quantity: '',
   odometer: '',
   price: null,
+  density: '',
   isFullTank: true,
   date,
   location: '',

@@ -1,0 +1,32 @@
+# A photo from the gallery fills the fuel form in, density and all. The reading is
+# fake-gemini.mjs's; what is real is the picker, the upload and the form.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Add fuel.*'
+- tapOn: 'From gallery'
+- tapOn: '(Photo|Media item) taken on.*'
+- extendedWaitUntil:
+    visible: 'Filled in from the photo.*'
+    timeout: 60000
+- takeScreenshot: pump-photo
+- scrollUntilVisible:
+    element:
+      id: 'odometer'
+    centerElement: true
+- tapOn:
+    id: 'odometer'
+- inputText: '12120'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'density'
+- assertVisible: '748.2'
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: '.*2,090.*'
+    timeout: 20000

@@ -11,8 +11,8 @@ import { ApiError, OfflineError, SessionExpiredError } from '../api/errors';
 import type { SessionClient } from '../api/sessionClient';
 import { type FuelEntry, fromApi } from '../db/fuelLogRow';
 import type { LocalStore } from '../db/localStore';
-import type { PendingFile, ServerFile } from '../db/paperFiles';
-import { type LocalPaperFile, paperBody, type PaperEntry, paperFromApi } from '../db/paperRow';
+import type { LocalFile, PendingFile, ServerFile } from '../db/files';
+import { paperBody, type PaperEntry, paperFromApi } from '../db/paperRow';
 import {
   reminderBody,
   type ReminderEntry,
@@ -76,7 +76,7 @@ const reminderRoute: Route<ReminderEntry> = {
 const serviceRoute: Route<ServiceEntry> = {
   create: ({ vehicleId, entry }) => ({
     path: `/vehicles/${vehicleId}/maintenance-records`,
-    body: serviceBody(entry),
+    body: { ...serviceBody(entry), reminderId: entry.reminderId },
   }),
   path: ({ id }) => `/maintenance-records/${id}`,
   updateBody: serviceBody,
@@ -123,7 +123,7 @@ export class SyncEngine {
   }
 
   /** Brings one file to this phone now, because someone is waiting to see it. */
-  async fetchFile(file: LocalPaperFile): Promise<void> {
+  async fetchFile(file: LocalFile): Promise<void> {
     const uri = this.store.files.temporaryUri(file);
     await this.client.download(`/attachments/${file.id}/file`, uri);
     await this.store.files.keepFetched(file, uri);
@@ -234,7 +234,7 @@ export class SyncEngine {
         if (!(error instanceof ApiError) || error.isTemporary) throw error;
         const isGone = error.status === 410 || (error.status === 404 && file.isDeleted);
         if (isGone) await files.confirmGone(file.id);
-        // 404: the pull says whether the paper or the vehicle went. 409: an earlier
+        // 404: the pull says whether its owner or the vehicle went. 409: an earlier
         // try is still being stored.
         else if (error.status !== 404 && error.status !== 409) {
           await files.markRefused(file.id, error.status === 403 ? VIEW_ONLY : error.message);
@@ -253,7 +253,8 @@ export class SyncEngine {
       return files.markRefused(file.id, 'The file is no longer on this phone. Add it again.');
     }
     await files.markSent(file.id);
-    await this.call(`/vehicle-documents/${file.kind}/${file.paperId}/attachments`, {
+    const owner = file.kind ? `/vehicle-documents/${file.kind}` : '/maintenance-records';
+    await this.call(`${owner}/${file.ownerId}/attachments`, {
       method: 'POST',
       file: { uri: file.uri, name: file.name, type: file.mimeType },
       fields: { ids: file.id },
@@ -334,10 +335,14 @@ const deletedIds = ({ deleted }: z.infer<typeof PageSchema>, kind: string) =>
   deleted.filter(({ type }) => type === kind).map(({ id }) => id);
 
 function fileFromApi(file: z.infer<typeof FileSchema>): ServerFile[] {
-  const paperId = file.insurancePolicyId ?? file.warrantyId ?? file.complianceDocumentId;
-  if (!paperId) return [];
+  const ownerId =
+    file.insurancePolicyId ??
+    file.warrantyId ??
+    file.complianceDocumentId ??
+    file.maintenanceRecordId;
+  if (!ownerId) return [];
   const { id, originalFileName: name, mimeType, size } = file;
-  return [{ id, paperId, name, mimeType, size }];
+  return [{ id, ownerId, name, mimeType, size }];
 }
 
 /** Nulls and all, so that a note cleared here is cleared there; only full tank cannot be null. */

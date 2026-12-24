@@ -15,7 +15,7 @@ appId: app.vehiclevault.mobile
 - assertVisible: '₹104.50 per L'
 - tapOn:
     id: 'odometer'
-- inputText: '12500'
+- inputText: '12200'
 - hideKeyboard
 - tapOn: 'Save'
 - assertVisible: '₹2,090'

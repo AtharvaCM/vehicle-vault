@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useLayoutEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { useLayoutEffect } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { Button } from '../components/Button';
 import { NumberPlate } from '../components/NumberPlate';
@@ -8,19 +8,15 @@ import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { type Palette, radius, usePalette } from '../components/theme';
 import { canEdit } from '../lib/access';
-import type { NewFile } from '../lib/db/paperFiles';
 import type { LocalPaper } from '../lib/db/paperRow';
 import type { LocalVehicle } from '../lib/db/localStore';
 import { kilometres, money, shortDate } from '../lib/format';
 import { WARRANTY_TYPES } from '../lib/paperForm';
 import { PAPER_WORDS, validityOf } from '../lib/papers';
-import { choosePdf, choosePhotos, PickError, takePhoto } from '../lib/pickFiles';
-import { reportError } from '../lib/sentry';
 import type { RootParams } from '../navigation/types';
-import { usePaper, usePaperFiles, useVehicle } from '../state/account';
-import { PaperFile } from './PaperFile';
+import { usePaper, useVehicle } from '../state/account';
+import { FilesSection } from './FilesSection';
 import { PaperNotice } from './PaperNotice';
-import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'Paper'>;
 
@@ -51,34 +47,8 @@ function PaperView({
   vehicle: LocalVehicle;
   navigation: Props['navigation'];
 }) {
-  const { data: files } = usePaperFiles(paper.id);
-  const { isSaving, save } = useSave();
-  const [isPicking, setIsPicking] = useState(false);
   const words = PAPER_WORDS[paper.kind];
   const mayEdit = canEdit(vehicle);
-
-  const add = async (pick: () => Promise<NewFile[]>) => {
-    setIsPicking(true);
-    try {
-      const picked = await pick();
-      if (picked.length) {
-        await save(async (store) => {
-          for (const file of picked) await store.files.add(paper.id, file);
-        });
-      }
-    } catch (error) {
-      if (!(error instanceof PickError)) reportError('pick', error);
-      Alert.alert(
-        'Not added',
-        error instanceof PickError ? error.message : 'That file could not be read. Try another.',
-      );
-    } finally {
-      setIsPicking(false);
-    }
-  };
-
-  const isBusy = isSaving || isPicking;
-  const photoName = `${words.title}.jpg`;
 
   return (
     <Screen>
@@ -98,43 +68,12 @@ function PaperView({
         {paper.notes ? <Fact label="Notes" value={paper.notes} /> : null}
       </View>
 
-      {files?.map((file) => (
-        <PaperFile
-          key={file.id}
-          file={file}
-          // One that was never sent can always be thrown away.
-          onRemove={
-            mayEdit || file.isUnsent
-              ? () => void save((store) => store.files.delete(file.id))
-              : undefined
-          }
-        />
-      ))}
-      {files?.length === 0 ? (
-        <Text tone="fg2">
-          {mayEdit
-            ? 'No photo or PDF yet. Add one to show it when you have no signal.'
-            : 'No photo or PDF.'}
-        </Text>
-      ) : null}
-
-      {mayEdit ? (
-        <View style={styles.actions}>
-          <Button busy={isBusy} onPress={() => void add(() => takePhoto(photoName))}>
-            Take a photo
-          </Button>
-          <Button
-            kind="secondary"
-            busy={isBusy}
-            onPress={() => void add(() => choosePhotos(photoName))}
-          >
-            Choose photos
-          </Button>
-          <Button kind="secondary" busy={isBusy} onPress={() => void add(choosePdf)}>
-            Choose a PDF
-          </Button>
-        </View>
-      ) : null}
+      <FilesSection
+        ownerId={paper.id}
+        photoName={`${words.title}.jpg`}
+        mayEdit={mayEdit}
+        invitation="No photo or PDF yet. Add one to show it when you have no signal."
+      />
       {mayEdit || paper.isUnsent ? (
         <Button
           kind="secondary"
@@ -208,5 +147,4 @@ const styles = StyleSheet.create({
   vehicle: { alignItems: 'flex-start' },
   banner: { borderRadius: radius.card, padding: 16 },
   facts: { gap: 12 },
-  actions: { gap: 8 },
 });

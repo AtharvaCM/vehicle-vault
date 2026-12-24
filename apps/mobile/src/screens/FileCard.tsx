@@ -5,12 +5,12 @@ import { Button } from '../components/Button';
 import { Text } from '../components/Text';
 import { radius, usePalette } from '../components/theme';
 import { ApiError } from '../lib/api/errors';
-import type { LocalPaperFile } from '../lib/db/paperRow';
+import type { LocalFile } from '../lib/db/files';
 import { openFile } from '../lib/openFile';
 import { useSync } from '../state/account';
 
-/** One photo or PDF of a paper: shown if it can be, opened in the phone's viewer on a tap. */
-export function PaperFile({ file, onRemove }: { file: LocalPaperFile; onRemove?: () => void }) {
+/** One photo or PDF: shown if it can be, opened in the phone's viewer on a tap. */
+export function FileCard({ file, onRemove }: { file: LocalFile; onRemove?: () => void }) {
   const palette = usePalette();
   const { fetchFile } = useSync();
   const [ratio, setRatio] = useState(4 / 3);

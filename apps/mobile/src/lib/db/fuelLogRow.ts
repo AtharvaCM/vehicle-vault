@@ -10,6 +10,8 @@ export type FuelEntry = {
   price: number;
   totalCost: number;
   isFullTank: boolean | null;
+  /** Of the fuel, as the pump shows it, in kg/m³. */
+  density: number | null;
   paymentMethod: string | null;
   location: string | null;
   notes: string | null;
@@ -25,6 +27,7 @@ export type FuelLogRow = SyncColumns & {
   price: number;
   total_cost: number;
   is_full_tank: number | null;
+  density: number | null;
   payment_method: string | null;
   location: string | null;
   notes: string | null;
@@ -42,6 +45,7 @@ export function fromApi(log: FuelLog): ServerFuelLog {
     price: log.price,
     totalCost: log.totalCost,
     isFullTank: log.isFullTank ?? null,
+    density: log.density ?? null,
     paymentMethod: log.paymentMethod ?? null,
     location: log.location ?? null,
     notes: log.notes ?? null,
@@ -64,6 +68,9 @@ function isSameEntry(a: FuelEntry, b: FuelEntry): boolean {
     near(a.price, b.price) &&
     near(a.totalCost, b.totalCost) &&
     (a.isFullTank ?? true) === (b.isFullTank ?? true) &&
+    (a.density === null || b.density === null
+      ? a.density === b.density
+      : near(a.density, b.density)) &&
     sameText(a.paymentMethod, b.paymentMethod) &&
     sameText(a.location, b.location) &&
     sameText(a.notes, b.notes)
@@ -79,6 +86,7 @@ export const fuelLogShape: TableShape<FuelEntry, FuelLogRow> = {
     'price',
     'total_cost',
     'is_full_tank',
+    'density',
     'payment_method',
     'location',
     'notes',
@@ -90,6 +98,7 @@ export const fuelLogShape: TableShape<FuelEntry, FuelLogRow> = {
     entry.price,
     entry.totalCost,
     entry.isFullTank === null ? null : Number(entry.isFullTank),
+    entry.density,
     entry.paymentMethod,
     entry.location,
     entry.notes,
@@ -101,6 +110,7 @@ export const fuelLogShape: TableShape<FuelEntry, FuelLogRow> = {
     price: row.price,
     totalCost: row.total_cost,
     isFullTank: row.is_full_tank === null ? null : row.is_full_tank === 1,
+    density: row.density,
     paymentMethod: row.payment_method,
     location: row.location,
     notes: row.notes,

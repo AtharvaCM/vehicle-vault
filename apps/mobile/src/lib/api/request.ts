@@ -11,6 +11,8 @@ export type RequestOptions = {
   body?: unknown;
   /** Sent as a multipart form, with `fields`, in place of `body`. */
   file?: UploadFile;
+  /** The form's name for the file. */
+  fileField?: string;
   fields?: Record<string, string>;
   token?: string;
   /** The revision the change was made against. */
@@ -23,7 +25,15 @@ type Envelope = { data?: unknown; error?: { message?: unknown } };
 export async function request(
   baseUrl: string,
   path: string,
-  { method = 'GET', body, file, fields = {}, token, ifMatch }: RequestOptions = {},
+  {
+    method = 'GET',
+    body,
+    file,
+    fileField = 'files',
+    fields = {},
+    token,
+    ifMatch,
+  }: RequestOptions = {},
 ): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), file ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
@@ -40,7 +50,11 @@ export async function request(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(ifMatch === undefined ? {} : { 'If-Match': `"${ifMatch}"` }),
       },
-      body: file ? formOf(file, fields) : body === undefined ? undefined : JSON.stringify(body),
+      body: file
+        ? formOf(file, fileField, fields)
+        : body === undefined
+          ? undefined
+          : JSON.stringify(body),
     });
     status = response.status;
     text = await response.text();
@@ -66,19 +80,19 @@ export async function request(
 type Part = { fieldName: string; headers: Record<string, string> };
 type NativeForm = FormData & { getParts: () => Part[] };
 
-function formOf(file: UploadFile, fields: Record<string, string>) {
+function formOf(file: UploadFile, fileField: string, fields: Record<string, string>) {
   const form = new FormData() as NativeForm;
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
   // React Native reads the file from its URI; the web's types know only blobs.
-  form.append('files', file as unknown as Blob);
+  form.append(fileField, file as unknown as Blob);
 
   // It also sends "my policy.pdf" as "my%20policy.pdf" with nothing to say that is
   // an encoding, so the API stores it that way. `filename*` is the form that says so.
   const getParts = form.getParts.bind(form);
-  const disposition = `form-data; name="files"; filename*=UTF-8''${encodeName(file.name)}`;
+  const disposition = `form-data; name="${fileField}"; filename*=UTF-8''${encodeName(file.name)}`;
   form.getParts = () =>
     getParts().map((part) =>
-      part.fieldName === 'files'
+      part.fieldName === fileField
         ? { ...part, headers: { ...part.headers, 'content-disposition': disposition } }
         : part,
     );

@@ -9,7 +9,7 @@ import {
   type LocalFuelLog,
   type ServerFuelLog,
 } from './fuelLogRow';
-import { PaperFiles, type ServerFile } from './paperFiles';
+import { Files, HAS_UNSENT_FILE, type ServerFile, UNSENT_FILES } from './files';
 import {
   type LocalPaper,
   type PaperEntry,
@@ -86,8 +86,7 @@ const VEHICLES = `
       + (SELECT COUNT(*) FROM reminders r WHERE r.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM services s WHERE s.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM papers p WHERE p.vehicle_id = v.id AND dirty = 1)
-      + (SELECT COUNT(*) FROM paper_files f JOIN papers p ON p.id = f.paper_id
-          WHERE p.vehicle_id = v.id AND p.deleted = 0 AND f.dirty = 1) AS unsent
+      + (SELECT COUNT(*) FROM ${UNSENT_FILES} f WHERE f.vehicle_id = v.id) AS unsent
   FROM vehicles v`;
 
 /**
@@ -101,7 +100,7 @@ export class LocalStore {
   readonly reminders: SyncedTable<ReminderEntry, ReminderRow>;
   readonly services: SyncedTable<ServiceEntry, ServiceRow>;
   readonly papers: SyncedTable<PaperEntry, PaperRow>;
-  readonly files: PaperFiles;
+  readonly files: Files;
 
   private constructor(
     private readonly db: SqlDatabase,
@@ -109,13 +108,18 @@ export class LocalStore {
   ) {
     const lock = this.write.bind(this);
     this.fuelLogs = new SyncedTable(db, lock, fuelLogShape, () => this.dropEmptyLostVehicles());
-    this.reminders = new SyncedTable(db, lock, reminderShape, () => this.dropEmptyLostVehicles());
-    this.services = new SyncedTable(db, lock, serviceShape, () => this.dropEmptyLostVehicles());
-    this.papers = new SyncedTable(db, lock, paperShape, async (id) => {
-      await this.files.removeOf(id);
+    this.reminders = new SyncedTable(db, lock, reminderShape, async (id) => {
+      // The server would refuse a service that names a reminder it no longer has.
+      await db.runAsync('UPDATE services SET reminder_id = NULL WHERE reminder_id = ?', [id]);
       await this.dropEmptyLostVehicles();
     });
-    this.files = new PaperFiles(db, lock, this.transaction.bind(this), files);
+    const removeFiles = async (id: string) => {
+      await this.files.removeOf(id);
+      await this.dropEmptyLostVehicles();
+    };
+    this.services = new SyncedTable(db, lock, serviceShape, removeFiles);
+    this.papers = new SyncedTable(db, lock, paperShape, removeFiles);
+    this.files = new Files(db, lock, this.transaction.bind(this), files);
   }
 
   static async open(db: SqlDatabase, files: FileStore): Promise<LocalStore> {
@@ -146,34 +150,32 @@ export class LocalStore {
   deleteFuelLog = (id: string) => this.fuelLogs.delete(id);
   undoChange = (id: string) => this.fuelLogs.undo(id);
 
-  /**
-   * Latest first; `splitPapers` says which of them count now. Here a paper is
-   * unsent, or has an error, when one of its files is or has.
-   */
+  /** Latest first; `splitPapers` says which of them count now. */
   async listPapers(vehicleId: string): Promise<LocalPaper[]> {
-    const papers = await this.papers.list(
-      vehicleId,
-      'COALESCE(end_date, start_date) DESC, rowid DESC',
+    return this.withFiles(
+      await this.papers.list(vehicleId, 'COALESCE(end_date, start_date) DESC, rowid DESC'),
     );
-    const files = await this.db.getAllAsync<{ paper_id: string; error: string | null }>(
-      `SELECT f.paper_id, MAX(f.error) AS error FROM paper_files f
-       JOIN papers p ON p.id = f.paper_id
-       WHERE p.vehicle_id = ? AND f.dirty = 1 GROUP BY f.paper_id`,
-      [vehicleId],
-    );
-    const unsent = new Map(files.map((row) => [row.paper_id, row.error]));
-    return papers.map((paper) => ({
-      ...paper,
-      isUnsent: paper.isUnsent || unsent.has(paper.id),
-      error: paper.error ?? unsent.get(paper.id) ?? null,
-    }));
   }
 
-  listReminders = (vehicleId: string): Promise<LocalReminder[]> =>
-    this.reminders.list(vehicleId, 'completed_at DESC, rowid DESC');
+  async listReminders(vehicleId: string): Promise<LocalReminder[]> {
+    return this.withAnswers(await this.reminders.list(vehicleId, 'completed_at DESC, rowid DESC'));
+  }
 
-  listServices = (vehicleId: string): Promise<LocalService[]> =>
-    this.services.list(vehicleId, 'date DESC, odometer DESC, rowid DESC');
+  /** Of every vehicle the user can open. */
+  async listAllReminders(): Promise<LocalReminder[]> {
+    return this.withAnswers(await this.reminders.listAll());
+  }
+
+  async getReminder(id: string): Promise<LocalReminder | null> {
+    const reminder = await this.reminders.get(id);
+    return reminder && (await this.withAnswers([reminder]))[0]!;
+  }
+
+  async listServices(vehicleId: string): Promise<LocalService[]> {
+    return this.withFiles(
+      await this.services.list(vehicleId, 'date DESC, odometer DESC, rowid DESC'),
+    );
+  }
 
   async counts(): Promise<SyncCounts> {
     const row = await this.db.getFirstAsync<{ unsent: number; attention: number }>(
@@ -187,8 +189,7 @@ export class LocalStore {
          UNION ALL
          SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM papers WHERE dirty = 1
          UNION ALL
-         SELECT f.error IS NOT NULL FROM paper_files f JOIN papers p ON p.id = f.paper_id
-           WHERE f.dirty = 1 AND p.deleted = 0
+         SELECT error IS NOT NULL FROM ${UNSENT_FILES}
        )`,
       [],
     );
@@ -201,7 +202,7 @@ export class LocalStore {
       `SELECT (SELECT COUNT(*) FROM reminders WHERE dirty = 1)
          + (SELECT COUNT(*) FROM services WHERE dirty = 1)
          + (SELECT COUNT(*) FROM papers WHERE dirty = 1)
-         + (SELECT COUNT(*) FROM paper_files WHERE dirty = 1) AS other`,
+         + (SELECT COUNT(*) FROM files WHERE dirty = 1) AS other`,
       [],
     );
     return (row?.other ?? 0) === 0;
@@ -251,14 +252,15 @@ export class LocalStore {
   resetForFullSync(): Promise<void> {
     return this.transaction(async () => {
       // Contents stay on disk, for `reconcile` to match with the rows the feed brings back.
-      await this.db.runAsync('DELETE FROM paper_files WHERE dirty = 0', []);
+      await this.db.runAsync('DELETE FROM files WHERE dirty = 0', []);
       await this.db.runAsync('DELETE FROM fuel_logs WHERE dirty = 0', []);
       await this.db.runAsync('DELETE FROM reminders WHERE dirty = 0', []);
-      await this.db.runAsync('DELETE FROM services WHERE dirty = 0', []);
-      await this.db.runAsync(
-        `DELETE FROM papers WHERE dirty = 0 AND NOT (${paperShape.keepWhenLost})`,
-        [],
-      );
+      for (const table of ['services', 'papers']) {
+        await this.db.runAsync(
+          `DELETE FROM ${table} WHERE dirty = 0 AND NOT (${HAS_UNSENT_FILE})`,
+          [],
+        );
+      }
       await this.db.runAsync('DELETE FROM meta WHERE key = ?', [CURSOR]);
     });
   }
@@ -271,7 +273,7 @@ export class LocalStore {
         'reminders',
         'services',
         'papers',
-        'paper_files',
+        'files',
         'vehicles',
         'meta',
       ]) {
@@ -282,6 +284,42 @@ export class LocalStore {
   }
 
   // --- Internals --------------------------------------------------------------
+
+  /** In a list, a record is unsent, or has an error, when one of its files is or has. */
+  private async withFiles<T extends { id: string; isUnsent: boolean; error: string | null }>(
+    records: T[],
+  ): Promise<T[]> {
+    const files = await this.db.getAllAsync<{ owner_id: string; error: string | null }>(
+      `SELECT owner_id, MAX(error) AS error FROM files
+       WHERE dirty = 1 AND owner_id IN (SELECT value FROM json_each(?)) GROUP BY owner_id`,
+      [JSON.stringify(records.map(({ id }) => id))],
+    );
+    const unsent = new Map(files.map((row) => [row.owner_id, row.error]));
+    return records.map((record) => ({
+      ...record,
+      isUnsent: record.isUnsent || unsent.has(record.id),
+      error: record.error ?? unsent.get(record.id) ?? null,
+    }));
+  }
+
+  /**
+   * A reminder shows as done as soon as its service is logged here. The server is
+   * what completes it, when the service arrives, so that the next one is counted
+   * from that service. If it refuses the service, the reminder is open again.
+   */
+  private async withAnswers(reminders: LocalReminder[]): Promise<LocalReminder[]> {
+    const services = await this.db.getAllAsync<{ reminder_id: string; date: string }>(
+      `SELECT reminder_id, date FROM services
+       WHERE reminder_id IS NOT NULL AND deleted = 0 AND error IS NULL`,
+      [],
+    );
+    if (services.length === 0) return reminders;
+    const answers = new Map(services.map((row) => [row.reminder_id, row.date]));
+    return reminders.map((reminder) => ({
+      ...reminder,
+      completedAt: reminder.completedAt ?? answers.get(reminder.id) ?? null,
+    }));
+  }
 
   /** Drops vehicles the user can no longer open, except for changes never sent. */
   private async applyAccess(vehicleIds: string[]) {

@@ -60,11 +60,15 @@ export class FakeServer {
   /** A paper and its file, added on another device. */
   addPaperElsewhere(paper: Record<string, unknown> & { id: string }, fileId?: string) {
     this.put(paperRow({ kind: 'insurance', ...paper }, VEHICLE_ID));
-    if (fileId) this.put(fileRow(fileId, paper.id, VEHICLE_ID, 'policy.pdf', 'application/pdf'));
+    if (fileId) this.addFileElsewhere(fileId, paper.id);
   }
 
   addReminderElsewhere(reminder: Record<string, unknown> & { id: string; title: string }) {
     this.put({ ...reminderRow(reminder), id: reminder.id, vehicleId: VEHICLE_ID });
+  }
+
+  addFileElsewhere(id: string, ownerId: string) {
+    this.put(fileRow(id, this.rows.get(ownerId)!, 'policy.pdf', 'application/pdf'));
   }
 
   addServiceElsewhere(service: Record<string, unknown> & { id: string }) {
@@ -92,16 +96,21 @@ export class FakeServer {
       return this.create(options.body, parts[1]!, reminderRow);
     }
     if (method === 'POST' && parts[2] === 'maintenance-records') {
-      return this.create(options.body, parts[1]!, serviceRow);
+      const { reminderId, ...input } = options.body as Input;
+      if (reminderId && !this.rows.has(input.id)) {
+        const reminder = this.find(String(reminderId));
+        this.put({ ...reminder, completedAt: input.serviceDate });
+      }
+      return this.create(input, parts[1]!, serviceRow);
     }
     if (method === 'POST' && parts[0] === 'vehicles') {
       return this.create(options.body, parts[1]!, (input) => paperRow(input, parts[1]!));
     }
     if (method === 'POST') {
-      const { vehicleId } = this.find(parts[2]!);
+      const owner = this.find(parts.at(-2)!);
       const { name, type } = options.file!;
-      return this.create({ id: options.fields!.ids! }, vehicleId, ({ id }) =>
-        fileRow(id, parts[2]!, vehicleId, name, type),
+      return this.create({ id: options.fields!.ids! }, owner.vehicleId, ({ id }) =>
+        fileRow(id, owner, name, type),
       );
     }
 
@@ -111,7 +120,7 @@ export class FakeServer {
     }
     if (method === 'DELETE') {
       for (const file of this.live('attachment')) {
-        if (file.insurancePolicyId === row.id) this.put({ ...file, deleted: true });
+        if (ownerOf(file) === row.id) this.put({ ...file, deleted: true });
       }
       return this.put({ ...row, deleted: true });
     }
@@ -242,18 +251,14 @@ function paperRow(input: Input, vehicleId: string): NewRow {
   };
 }
 
-function fileRow(
-  id: string,
-  insurancePolicyId: string,
-  vehicleId: string,
-  originalFileName: string,
-  mimeType: string,
-): NewRow {
+const ownerOf = (file: Row) => file.insurancePolicyId ?? file.maintenanceRecordId;
+
+function fileRow(id: string, owner: Row, originalFileName: string, mimeType: string): NewRow {
   return {
     table: 'attachment',
     id,
-    vehicleId,
-    insurancePolicyId,
+    vehicleId: owner.vehicleId,
+    [owner.table === 'service_record' ? 'maintenanceRecordId' : 'insurancePolicyId']: owner.id,
     kind: mimeType === 'application/pdf' ? 'document' : 'image',
     fileName: `attachments/${id}`,
     originalFileName,

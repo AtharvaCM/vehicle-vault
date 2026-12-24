@@ -150,6 +150,18 @@ export const MIGRATIONS = [
   CREATE INDEX services_by_vehicle ON services (vehicle_id, date);
   DELETE FROM meta WHERE key = 'cursor';
   `,
+  // Files belong to papers and to services alike, so to an "owner", by its id.
+  `
+  ALTER TABLE paper_files RENAME TO files;
+  ALTER TABLE files RENAME COLUMN paper_id TO owner_id;
+  DROP INDEX paper_files_by_paper;
+  CREATE INDEX files_by_owner ON files (owner_id);
+  -- The open reminder a service was logged for, until the server has been told.
+  ALTER TABLE services ADD COLUMN reminder_id TEXT;
+  -- In kg/m³.
+  ALTER TABLE fuel_logs ADD COLUMN density REAL;
+  DELETE FROM meta WHERE key = 'cursor';
+  `,
 ];
 
 export async function migrate(db: SqlDatabase): Promise<void> {

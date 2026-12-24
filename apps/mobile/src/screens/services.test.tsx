@@ -28,6 +28,9 @@ jest.mock('../state/account', () => {
     useServices: (id: string) => useLocal(['services', id], () => mockStore.listServices(id)),
     useService: (id?: string) =>
       useLocal(['service', id], async () => (id ? mockStore.services.get(id) : null)),
+    useFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
+    useReminder: (id?: string) =>
+      useLocal(['reminder', id], async () => (id ? mockStore.getReminder(id) : null)),
     useSync: () => ({
       isSyncing: false,
       sync: jest.fn(),
@@ -81,7 +84,7 @@ describe('service history', () => {
     fireEvent.changeText(screen.getByTestId('nextDueOdometer'), '52050');
     fireEvent.press(screen.getByText('Save'));
 
-    fireEvent.press(await screen.findByText(/ · 12,050 km · ₹850$/));
+    // It lands on the service, where the photo of the bill goes.
     expect(await screen.findByText('52,050 km')).toBeTruthy();
     fireEvent.press(screen.getByText('Edit'));
     fireEvent.changeText(await screen.findByTestId('workshop'), 'City Garage');

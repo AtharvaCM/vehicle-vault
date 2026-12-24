@@ -1,0 +1,39 @@
+# With no signal: a reminder's service is logged with a photo of the bill, and the
+# reminder is done. With signal both go out, and the server makes the next one.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Office scooter.*'
+- tapOn: 'Reminders.*'
+- tapOn: 'Belt check.*'
+- tapOn: 'Log the service'
+- assertVisible: 'Saving this marks .*Belt check.* as done.'
+- tapOn:
+    id: 'odometer'
+- inputText: '3480'
+- hideKeyboard
+- tapOn:
+    id: 'totalCost'
+- inputText: '2500'
+- hideKeyboard
+- tapOn: 'Save'
+- scrollUntilVisible:
+    element: 'Choose photos'
+- tapOn: 'Choose photos'
+- tapOn: '(Photo|Media item) taken on.*'
+- tapOn: '(Add|Done).*'
+- extendedWaitUntil:
+    visible: 'Bill.jpg.*'
+    timeout: 20000
+- takeScreenshot: service-bill
+- back
+- assertVisible: 'Done on .*'
+- setAirplaneMode: disabled
+- back
+- extendedWaitUntil:
+    visible: 'Belt check.*Due at 8,480 km.*'
+    timeout: 90000
