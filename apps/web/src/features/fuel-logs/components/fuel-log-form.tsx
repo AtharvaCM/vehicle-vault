@@ -38,6 +38,7 @@ function emptyFuelLogValues(fuelType: FuelType): DefaultValues<FuelLogFormValues
     isFullTank: supportsFullTank(fuelType) ? true : undefined,
     date: todayDateInputValue(),
     price: undefined,
+    density: undefined,
     location: '',
     paymentMethod: '',
     notes: '',
@@ -213,6 +214,27 @@ export function FuelLogForm({
                 {...form.register('price', { valueAsNumber: true })}
               />
             </FormField>
+
+            {unit === 'L' ? (
+              <FormField
+                error={form.formState.errors.density?.message}
+                htmlFor="fuel-density"
+                label="Density (kg/m³)"
+              >
+                <Input
+                  id="fuel-density"
+                  inputMode="decimal"
+                  min={0}
+                  step="0.01"
+                  type="number"
+                  {...form.register('density', {
+                    // Left empty it is not given, rather than not a number.
+                    setValueAs: (value: unknown) =>
+                      value === '' || value == null ? undefined : Number(value),
+                  })}
+                />
+              </FormField>
+            ) : null}
 
             <FormField
               error={form.formState.errors.paymentMethod?.message}

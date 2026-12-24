@@ -23,6 +23,11 @@ export const fuelLogFormSchema = z.object({
   price: z
     .number({ error: 'Enter the price per unit' })
     .positive('Price per unit must be more than 0'),
+  density: z
+    .number({ error: 'Enter the density in kg/m³' })
+    .positive('Density must be more than 0')
+    .max(2000, 'Enter the density in kg/m³, about 750 for petrol')
+    .optional(),
   location: z.string().trim().max(120).optional(),
   paymentMethod: z.string().trim().max(40).optional(),
   notes: z.string().trim().optional(),

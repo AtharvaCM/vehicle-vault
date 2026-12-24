@@ -43,9 +43,8 @@ type SyncPage = Omit<
 
 /**
  * The feed an offline client keeps its copy fresh from: vehicles, fuel logs,
- * reminders, service records, vehicle documents and those documents' files, for
- * every vehicle the user can open. Loans and the files of service records are not
- * in it yet.
+ * reminders, service records, vehicle documents, and the files of those two, for
+ * every vehicle the user can open. Loans are not in it yet.
  */
 @Injectable()
 export class SyncService {
@@ -154,6 +153,11 @@ export class SyncService {
           OR (p."source" = 4 AND a."warrantyId" = p."id")
           OR (p."source" = 5 AND a."complianceDocumentId" = p."id")
         JOIN "open" o ON o."vehicleId" = p."vehicleId"
+        UNION ALL
+        SELECT 6, a."id", GREATEST(a."revision", o."revision"), a."deletedAt" IS NOT NULL
+        FROM "Attachment" a
+        JOIN "MaintenanceRecord" s ON s."id" = a."maintenanceRecordId"
+        JOIN "open" o ON o."vehicleId" = s."vehicleId"
         UNION ALL
         SELECT 7, r."id", GREATEST(r."revision", o."revision"), r."deletedAt" IS NOT NULL
         FROM "Reminder" r JOIN "open" o ON o."vehicleId" = r."vehicleId"

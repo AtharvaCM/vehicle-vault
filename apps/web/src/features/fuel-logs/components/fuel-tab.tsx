@@ -87,13 +87,13 @@ export function FuelTab({ vehicleId, fuelType, odometer }: FuelTabProps) {
       setScannedData(result);
       setIsFormOpen(true);
       appToast.success({
-        title: 'Receipt scanned!',
-        description: "We've extracted the details for you to review.",
+        title: 'Photo read',
+        description: 'Check the numbers, then add the odometer.',
       });
     } catch {
       appToast.error({
         title: 'Scan failed',
-        description: 'Could not read the receipt. Please try again or enter manually.',
+        description: 'Could not read the photo. Try again, or type the numbers in.',
       });
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -189,7 +189,7 @@ export function FuelTab({ vehicleId, fuelType, odometer }: FuelTabProps) {
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                     <Scan aria-hidden="true" className="h-4 w-4" />
-                    Scan receipt
+                    Scan pump or receipt
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setIsImportOpen(true)}>
                     <FileUp aria-hidden="true" className="h-4 w-4" />
@@ -274,6 +274,7 @@ export function FuelTab({ vehicleId, fuelType, odometer }: FuelTabProps) {
                 totalCost: editingLog.totalCost,
                 isFullTank: editingLog.isFullTank ?? true,
                 paymentMethod: editingLog.paymentMethod ?? '',
+                density: editingLog.density,
                 location: editingLog.location ?? '',
                 notes: editingLog.notes ?? '',
               }}

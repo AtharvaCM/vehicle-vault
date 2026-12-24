@@ -988,6 +988,8 @@ model FuelLog {
   /// Not read by the economy calculation itself (see fuel-economy.ts) — carried for the
   /// owner's own record and any future maths.
   isFullTank    Boolean   @default(true)
+  /// Of the fuel, as the pump shows it, in kg/m³.
+  density       Decimal?  @db.Decimal(6, 2)
   paymentMethod String?   @db.VarChar(40)
   location      String?   @db.VarChar(120)
   notes         String?

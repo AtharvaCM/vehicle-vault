@@ -74,7 +74,7 @@ describe('FuelTab roles', () => {
         screen.queryByRole('button', { name: /scan receipt|import csv/i }),
       ).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Scan or import' }));
-      expect(await screen.findByRole('menuitem', { name: /scan receipt/i })).toBeVisible();
+      expect(await screen.findByRole('menuitem', { name: /scan pump or receipt/i })).toBeVisible();
       expect(screen.getByRole('menuitem', { name: /import csv/i })).toBeVisible();
     },
   );
@@ -97,7 +97,7 @@ describe('FuelTab roles', () => {
 
     expect(screen.getByText('8 L')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fuel log actions' })).not.toBeInTheDocument();
-    for (const name of [/log fuel/i, /scan or import/i, /scan receipt/i, /import csv/i]) {
+    for (const name of [/log fuel/i, /scan or import/i, /scan pump or receipt/i, /import csv/i]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
   });
