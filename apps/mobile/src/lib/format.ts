@@ -25,6 +25,9 @@ export const quantityUnit = (fuel: FuelType) =>
 export const quantity = (value: number, fuel: FuelType) =>
   `${grouped(value, 2)} ${quantityUnit(fuel)}`;
 
+/** Counts days in India, so that two instants can be compared by their calendar day. */
+export const dayNumber = (time: number) => Math.floor((time + IST_OFFSET_MS) / 86_400_000);
+
 /** "23 Sep 2026", as the day in India whatever the phone's time zone, like the web app. */
 export function shortDate(iso: string) {
   const date = new Date(Date.parse(iso) + IST_OFFSET_MS);

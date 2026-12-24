@@ -12,7 +12,7 @@ export interface SqlDatabase {
 }
 
 /** Applied in order, once each. Add to the end; never edit one that has shipped. */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
   CREATE TABLE vehicles (
     id TEXT PRIMARY KEY NOT NULL,
@@ -52,6 +52,49 @@ const MIGRATIONS = [
   CREATE INDEX fuel_logs_by_vehicle ON fuel_logs (vehicle_id, date);
   CREATE INDEX fuel_logs_unsent ON fuel_logs (dirty) WHERE dirty = 1;
   CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+  `,
+  // Papers and their files. The sync columns mean what they do in fuel_logs.
+  `
+  CREATE TABLE papers (
+    id TEXT PRIMARY KEY NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    provider TEXT,
+    number TEXT,
+    start_date TEXT,
+    end_date TEXT,
+    notes TEXT,
+    -- What only this kind of paper has, as JSON.
+    details TEXT NOT NULL,
+    revision INTEGER,
+    dirty INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sent INTEGER NOT NULL DEFAULT 0,
+    edits INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    base TEXT,
+    server_copy TEXT
+  );
+  CREATE INDEX papers_by_vehicle ON papers (vehicle_id);
+  -- A file never changes: it is added, and it is deleted.
+  CREATE TABLE paper_files (
+    id TEXT PRIMARY KEY NOT NULL,
+    paper_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    -- 1 while the server has not been told: to upload, or if deleted, to delete.
+    dirty INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    -- 1 once an upload has been tried: the server may have it, even with no answer.
+    sent INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    -- 1 when its contents are on this phone.
+    saved INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX paper_files_by_paper ON paper_files (paper_id);
+  -- The feed has gone past the papers that were there before this version. Start it over.
+  DELETE FROM meta WHERE key = 'cursor';
   `,
 ];
 

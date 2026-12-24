@@ -5,14 +5,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { ListRow } from '../components/ListRow';
 import { NumberPlate } from '../components/NumberPlate';
 import { Text } from '../components/Text';
 import { usePalette } from '../components/theme';
-import { canAddFuel } from '../lib/access';
+import { canEdit } from '../lib/access';
 import type { LocalFuelLog } from '../lib/db/fuelLogRow';
 import { kilometres, money, quantity, quantityUnit, shortDate, vehicleName } from '../lib/format';
+import { papersSummary } from '../lib/papers';
 import type { RootParams } from '../navigation/types';
-import { useFuelLogs, useSync, useVehicle } from '../state/account';
+import { useFuelLogs, usePapers, useSync, useVehicle } from '../state/account';
+import { recordStatus } from './recordStatus';
 
 export function VehicleScreen({
   route,
@@ -24,8 +27,9 @@ export function VehicleScreen({
   const { isSyncing, sync } = useSync();
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: logs } = useFuelLogs(vehicleId);
+  const { data: papers } = usePapers(vehicleId);
 
-  if (vehicle === undefined || logs === undefined) return null;
+  if (vehicle === undefined || logs === undefined || papers === undefined) return null;
   if (vehicle === null) {
     return (
       <View style={styles.header}>
@@ -34,6 +38,8 @@ export function VehicleScreen({
     );
   }
 
+  // The garage sends the user here to look at a change; this says it is among the papers.
+  const waiting = papers.find((paper) => paper.serverCopy || paper.error);
   const isElectric = vehicle.fuelType === FuelType.Electric;
 
   return (
@@ -49,6 +55,14 @@ export function VehicleScreen({
             </Text>
             <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
             <Text tone="fg2">{kilometres(vehicle.latestOdometer)}</Text>
+            <ListRow
+              title="Papers"
+              lines={[
+                papersSummary(papers, vehicle.fuelType),
+                waiting ? recordStatus(waiting) : null,
+              ]}
+              onPress={() => navigation.navigate('Papers', { vehicleId })}
+            />
           </View>
         }
         ListEmptyComponent={
@@ -62,14 +76,14 @@ export function VehicleScreen({
             fuelType={vehicle.fuelType}
             // One that was never sent can still be opened, to throw it away.
             onPress={
-              canAddFuel(vehicle) || item.isUnsent
+              canEdit(vehicle) || item.isUnsent
                 ? () => navigation.navigate('Fuel', { vehicleId, fuelLogId: item.id })
                 : undefined
             }
           />
         )}
       />
-      {canAddFuel(vehicle) ? (
+      {canEdit(vehicle) ? (
         <View
           style={[
             styles.footer,
@@ -92,14 +106,6 @@ export function VehicleScreen({
   );
 }
 
-function statusOf(log: LocalFuelLog) {
-  if (log.serverCopy)
-    return { words: 'Changed in two places. Open to choose', tone: 'soon' } as const;
-  if (log.error) return { words: 'Not accepted. Open to see why', tone: 'late' } as const;
-  if (log.isUnsent) return { words: 'Saved on this phone, not sent yet', tone: 'fg3' } as const;
-  return null;
-}
-
 function FuelRow({
   log,
   fuelType,
@@ -110,7 +116,7 @@ function FuelRow({
   onPress?: () => void;
 }) {
   const palette = usePalette();
-  const status = statusOf(log);
+  const status = recordStatus(log);
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}

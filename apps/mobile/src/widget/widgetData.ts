@@ -2,7 +2,7 @@ import type { FuelType } from '@vehicle-vault/shared';
 import Storage from 'expo-sqlite/kv-store';
 import { requestWidgetUpdate } from 'react-native-android-widget';
 
-import { canAddFuel } from '../lib/access';
+import { canEdit } from '../lib/access';
 import type { LocalStore } from '../lib/db/localStore';
 import { shortDate, vehicleName } from '../lib/format';
 import { renderFuelWidget, WIDGET_NAME } from './FuelWidget';
@@ -64,15 +64,13 @@ const redraw = () =>
   });
 
 export async function updateWidgets(store: LocalStore) {
-  const vehicles: WidgetVehicle[] = (await store.listVehicles())
-    .filter(canAddFuel)
-    .map((vehicle) => ({
-      id: vehicle.id,
-      name: vehicleName(vehicle),
-      registration: vehicle.registrationNumber,
-      fuelType: vehicle.fuelType,
-      lastFill: vehicle.lastFill && shortDate(vehicle.lastFill.date),
-    }));
+  const vehicles: WidgetVehicle[] = (await store.listVehicles()).filter(canEdit).map((vehicle) => ({
+    id: vehicle.id,
+    name: vehicleName(vehicle),
+    registration: vehicle.registrationNumber,
+    fuelType: vehicle.fuelType,
+    lastFill: vehicle.lastFill && shortDate(vehicle.lastFill.date),
+  }));
   const next = JSON.stringify(vehicles);
   if (next === (await Storage.getItem(VEHICLES))) return;
   await Storage.setItem(VEHICLES, next);

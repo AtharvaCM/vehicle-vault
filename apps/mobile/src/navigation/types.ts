@@ -6,6 +6,10 @@ export type RootParams = {
   SignIn: undefined;
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Vehicle: { vehicleId: string };
+  Papers: { vehicleId: string };
+  Paper: { paperId: string };
+  /** No paper adds a new one. */
+  PaperForm: { vehicleId: string; paperId?: string };
   /** No vehicle asks which one; a fuel log opens that one to change it. */
   Fuel: { vehicleId?: string; fuelLogId?: string } | undefined;
 };

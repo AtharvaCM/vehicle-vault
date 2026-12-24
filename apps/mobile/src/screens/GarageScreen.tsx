@@ -12,7 +12,7 @@ import { useSync, useSyncStatus, useVehicles } from '../state/account';
 import { syncMessage } from './syncMessage';
 
 function detailOf(vehicle: LocalVehicle) {
-  if (vehicle.accessLost) return 'No longer available. Fill-ups not sent';
+  if (vehicle.accessLost) return 'No longer available. Has changes not sent';
   const noun = vehicle.fuelType === FuelType.Electric ? 'charge' : 'fill';
   const last = vehicle.lastFill
     ? `Last ${noun} ${shortDate(vehicle.lastFill.date)}`
@@ -46,8 +46,8 @@ export function GarageScreen() {
       {status?.needsAttention ? (
         <Notice tone="soon">
           {status.needsAttention === 1
-            ? '1 fill-up needs you to look at it. Open its vehicle to see why.'
-            : `${status.needsAttention} fill-ups need you to look at them. Open their vehicles to see why.`}
+            ? '1 change needs you to look at it. Open its vehicle to see why.'
+            : `${status.needsAttention} changes need you to look at them. Open their vehicles to see why.`}
         </Notice>
       ) : null}
 

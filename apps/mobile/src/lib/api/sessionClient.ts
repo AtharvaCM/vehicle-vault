@@ -1,5 +1,6 @@
 import { type Session, sessionFrom } from '../auth/session';
 import { ApiError, SessionExpiredError } from './errors';
+import type { Download } from './download';
 import { request, type RequestOptions } from './request';
 
 type Hooks = {
@@ -21,23 +22,33 @@ export class SessionClient {
     private readonly baseUrl: string,
     private session: Session,
     private readonly hooks: Hooks,
+    private readonly downloadFile: Download,
   ) {}
 
   get userId() {
     return this.session.user.id;
   }
 
-  async call(path: string, options: Omit<RequestOptions, 'token'> = {}): Promise<unknown> {
+  call(path: string, options: Omit<RequestOptions, 'token'> = {}): Promise<unknown> {
+    return this.authorized((token) => request(this.baseUrl, path, { ...options, token }));
+  }
+
+  /** Fetches a file to `toUri`. */
+  download(path: string, toUri: string): Promise<void> {
+    return this.authorized((token) => this.downloadFile(`${this.baseUrl}${path}`, toUri, token));
+  }
+
+  private async authorized<T>(work: (token: string) => Promise<T>): Promise<T> {
     const token = this.session.accessToken;
     try {
-      return await this.send(path, options, token);
+      return await this.send(work, token);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
     // Someone else's refresh may already have finished while this call was out.
     if (token === this.session.accessToken) await this.refresh();
     try {
-      return await this.send(path, options, this.session.accessToken);
+      return await this.send(work, this.session.accessToken);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) this.expire();
       throw error;
@@ -54,9 +65,9 @@ export class SessionClient {
   }
 
   /** Answers nothing once signed out, so a late reply is not stored after the wipe. */
-  private async send(path: string, options: RequestOptions, token: string) {
+  private async send<T>(work: (token: string) => Promise<T>, token: string): Promise<T> {
     if (this.closed) throw new SessionExpiredError();
-    const answer = await request(this.baseUrl, path, { ...options, token });
+    const answer = await work(token);
     if (this.closed) throw new SessionExpiredError();
     return answer;
   }

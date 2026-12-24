@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { VehicleRole } from '@vehicle-vault/shared';
 
 import { FakeServer, VEHICLE_ID } from '../../test/fakeServer';
+import { MemoryFiles } from '../../test/memoryFiles';
 import { openNodeDatabase } from '../../test/nodeDatabase';
 import { ApiError } from '../api/errors';
 import type { FuelEntry } from '../db/fuelLogRow';
@@ -30,7 +31,7 @@ describe('SyncEngine', () => {
   beforeEach(async () => {
     onError.mockClear();
     server = new FakeServer();
-    store = await LocalStore.open(openNodeDatabase());
+    store = await LocalStore.open(openNodeDatabase(), new MemoryFiles());
     engine = new SyncEngine(server, store, onError);
     await engine.sync();
     server.calls = [];

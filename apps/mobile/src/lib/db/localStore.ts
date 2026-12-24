@@ -1,16 +1,25 @@
 import type { Vehicle, VehicleRole } from '@vehicle-vault/shared';
 
-import { migrate, type SqlDatabase, type SqlValue } from './database';
+import { migrate, type SqlDatabase } from './database';
+import type { FileStore } from './fileStore';
 import {
-  entryOf,
   type FuelEntry,
   type FuelLogRow,
-  isSameEntry,
+  fuelLogShape,
   type LocalFuelLog,
-  parseCopy,
   type ServerFuelLog,
-  toLocalFuelLog,
 } from './fuelLogRow';
+import { PaperFiles, type ServerFile } from './paperFiles';
+import {
+  type LocalPaper,
+  type PaperEntry,
+  type PaperRow,
+  paperShape,
+  type ServerPaper,
+} from './paperRow';
+import { SyncedTable } from './syncedTable';
+
+export { ACCESS_LOST } from './syncedTable';
 
 export type LocalVehicle = Vehicle & {
   role: VehicleRole;
@@ -18,26 +27,20 @@ export type LocalVehicle = Vehicle & {
   /** The highest reading known here: the server's, or a fill-up it has not seen. */
   latestOdometer: number;
   lastFill: { date: string; price: number } | null;
+  /** Fill-ups, papers and files not sent yet. */
   unsentCount: number;
-};
-
-/** One local change to send, with what is needed to tell if it is still current. */
-export type PendingChange = {
-  id: string;
-  vehicleId: string;
-  entry: FuelEntry;
-  revision: number | null;
-  isDeleted: boolean;
-  edits: number;
 };
 
 export type ChangesPage = {
   vehicles: { vehicle: Vehicle; role: VehicleRole }[];
   fuelLogs: ServerFuelLog[];
-  deletedFuelLogIds: string[];
+  papers: ServerPaper[];
+  files: ServerFile[];
+  deleted: { fuelLogs: string[]; papers: string[]; files: string[] };
   /** Every vehicle the user can open; any other goes. */
   vehicleIds: string[];
   cursor: string;
+  hasMore: boolean;
 };
 
 export type SyncCounts = { unsent: number; needsAttention: number };
@@ -55,7 +58,6 @@ type VehicleRow = {
 
 const CURSOR = 'cursor';
 const LAST_SYNCED = 'last_synced_at';
-export const ACCESS_LOST = 'This vehicle was deleted, or is no longer shared with you.';
 
 const VEHICLES = `
   SELECT v.*,
@@ -64,7 +66,10 @@ const VEHICLES = `
       ORDER BY date DESC, odometer DESC LIMIT 1) AS last_date,
     (SELECT price FROM fuel_logs f WHERE f.vehicle_id = v.id AND deleted = 0
       ORDER BY date DESC, odometer DESC LIMIT 1) AS last_price,
-    (SELECT COUNT(*) FROM fuel_logs f WHERE f.vehicle_id = v.id AND dirty = 1) AS unsent
+    (SELECT COUNT(*) FROM fuel_logs f WHERE f.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM papers p WHERE p.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM paper_files f JOIN papers p ON p.id = f.paper_id
+          WHERE p.vehicle_id = v.id AND p.deleted = 0 AND f.dirty = 1) AS unsent
   FROM vehicles v`;
 
 /**
@@ -74,11 +79,26 @@ const VEHICLES = `
 export class LocalStore {
   private queue: Promise<unknown> = Promise.resolve();
 
-  private constructor(private readonly db: SqlDatabase) {}
+  readonly fuelLogs: SyncedTable<FuelEntry, FuelLogRow>;
+  readonly papers: SyncedTable<PaperEntry, PaperRow>;
+  readonly files: PaperFiles;
 
-  static async open(db: SqlDatabase): Promise<LocalStore> {
+  private constructor(
+    private readonly db: SqlDatabase,
+    files: FileStore,
+  ) {
+    const lock = this.write.bind(this);
+    this.fuelLogs = new SyncedTable(db, lock, fuelLogShape, () => this.dropEmptyLostVehicles());
+    this.papers = new SyncedTable(db, lock, paperShape, async (id) => {
+      await this.files.removeOf(id);
+      await this.dropEmptyLostVehicles();
+    });
+    this.files = new PaperFiles(db, lock, this.transaction.bind(this), files);
+  }
+
+  static async open(db: SqlDatabase, files: FileStore): Promise<LocalStore> {
     await migrate(db);
-    return new LocalStore(db);
+    return new LocalStore(db, files);
   }
 
   // --- What screens use -----------------------------------------------------
@@ -95,92 +115,62 @@ export class LocalStore {
     return row && toLocalVehicle(row);
   }
 
-  async listFuelLogs(vehicleId: string): Promise<LocalFuelLog[]> {
-    const rows = await this.db.getAllAsync<FuelLogRow>(
-      'SELECT * FROM fuel_logs WHERE vehicle_id = ? AND deleted = 0 ORDER BY date DESC, odometer DESC',
+  listFuelLogs = (vehicleId: string): Promise<LocalFuelLog[]> =>
+    this.fuelLogs.list(vehicleId, 'date DESC, odometer DESC');
+  getFuelLog = (id: string): Promise<LocalFuelLog | null> => this.fuelLogs.get(id);
+  addFuelLog = (id: string, vehicleId: string, entry: FuelEntry) =>
+    this.fuelLogs.add(id, vehicleId, entry);
+  editFuelLog = (id: string, entry: FuelEntry) => this.fuelLogs.edit(id, entry);
+  deleteFuelLog = (id: string) => this.fuelLogs.delete(id);
+  undoChange = (id: string) => this.fuelLogs.undo(id);
+
+  /**
+   * Latest first; `splitPapers` says which of them count now. Here a paper is
+   * unsent, or has an error, when one of its files is or has.
+   */
+  async listPapers(vehicleId: string): Promise<LocalPaper[]> {
+    const papers = await this.papers.list(
+      vehicleId,
+      'COALESCE(end_date, start_date) DESC, rowid DESC',
+    );
+    const files = await this.db.getAllAsync<{ paper_id: string; error: string | null }>(
+      `SELECT f.paper_id, MAX(f.error) AS error FROM paper_files f
+       JOIN papers p ON p.id = f.paper_id
+       WHERE p.vehicle_id = ? AND f.dirty = 1 GROUP BY f.paper_id`,
       [vehicleId],
     );
-    return rows.map(toLocalFuelLog);
-  }
-
-  async getFuelLog(id: string): Promise<LocalFuelLog | null> {
-    const row = await this.row(id);
-    return row && row.deleted === 0 ? toLocalFuelLog(row) : null;
+    const unsent = new Map(files.map((row) => [row.paper_id, row.error]));
+    return papers.map((paper) => ({
+      ...paper,
+      isUnsent: paper.isUnsent || unsent.has(paper.id),
+      error: paper.error ?? unsent.get(paper.id) ?? null,
+    }));
   }
 
   async counts(): Promise<SyncCounts> {
     const row = await this.db.getFirstAsync<{ unsent: number; attention: number }>(
-      `SELECT COUNT(*) AS unsent,
-         COALESCE(SUM(error IS NOT NULL OR server_copy IS NOT NULL), 0) AS attention
-       FROM fuel_logs WHERE dirty = 1`,
+      `SELECT COUNT(*) AS unsent, COALESCE(SUM(needs_user), 0) AS attention FROM (
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL AS needs_user
+           FROM fuel_logs WHERE dirty = 1
+         UNION ALL
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM papers WHERE dirty = 1
+         UNION ALL
+         SELECT f.error IS NOT NULL FROM paper_files f JOIN papers p ON p.id = f.paper_id
+           WHERE f.dirty = 1 AND p.deleted = 0
+       )`,
       [],
     );
     return { unsent: row?.unsent ?? 0, needsAttention: row?.attention ?? 0 };
   }
 
-  addFuelLog(id: string, vehicleId: string, entry: FuelEntry): Promise<void> {
-    return this.write(async () => {
-      await this.db.runAsync(
-        `INSERT INTO fuel_logs (id, vehicle_id, ${ENTRY_COLUMNS}, dirty)
-         VALUES (?, ?, ${ENTRY_MARKS}, 1)`,
-        [id, vehicleId, ...entryParams(entry)],
-      );
-    });
-  }
-
-  editFuelLog(id: string, entry: FuelEntry): Promise<void> {
-    return this.write(async () => {
-      const row = await this.row(id);
-      if (!row) return;
-      // Saving over a conflict is choosing this version: it now goes on top of theirs.
-      const theirs = parseCopy(row.server_copy);
-      await this.db.runAsync(
-        `UPDATE fuel_logs SET ${ENTRY_SET}, dirty = 1, edits = edits + 1, error = NULL,
-           server_copy = NULL, base = ?, revision = ?
-         WHERE id = ?`,
-        [
-          ...entryParams(entry),
-          row.server_copy ?? baseOf(row),
-          theirs?.revision ?? row.revision,
-          id,
-        ],
-      );
-    });
-  }
-
-  deleteFuelLog(id: string): Promise<void> {
-    return this.write(async () => {
-      const row = await this.row(id);
-      if (!row) return;
-      const vehicle = await this.db.getFirstAsync<{ access_lost: number }>(
-        'SELECT access_lost FROM vehicles WHERE id = ?',
-        [row.vehicle_id],
-      );
-      // Never sent, or sent and refused: either way the server does not have it.
-      const serverHasNone = row.revision === null && (row.sent === 0 || row.error !== null);
-      if (serverHasNone || vehicle?.access_lost === 1) {
-        await this.db.runAsync('DELETE FROM fuel_logs WHERE id = ?', [id]);
-        await this.dropEmptyLostVehicles();
-        return;
-      }
-      await this.db.runAsync(
-        `UPDATE fuel_logs SET deleted = 1, dirty = 1, edits = edits + 1, error = NULL,
-           server_copy = NULL, base = ? WHERE id = ?`,
-        [row.server_copy ?? baseOf(row), id],
-      );
-    });
-  }
-
-  /**
-   * Goes back to the server's version: the way out of a refused change, and one
-   * of the two out of a conflict. Saving again is the other.
-   */
-  undoChange(id: string): Promise<void> {
-    return this.write(async () => {
-      const row = await this.row(id);
-      const theirs = row && parseCopy(row.server_copy ?? row.base);
-      if (theirs) await this.store(theirs);
-    });
+  /** Whether everything unsent is a fill-up, which is worth saying by name. */
+  async onlyFillUpsUnsent(): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ other: number }>(
+      `SELECT (SELECT COUNT(*) FROM papers WHERE dirty = 1)
+         + (SELECT COUNT(*) FROM paper_files WHERE dirty = 1) AS other`,
+      [],
+    );
+    return (row?.other ?? 0) === 0;
   }
 
   async lastSyncedAt(): Promise<string | null> {
@@ -188,67 +178,6 @@ export class LocalStore {
   }
 
   // --- What the sync engine uses --------------------------------------------
-
-  /** Changes to send, oldest first. Ones waiting for the user are left out. */
-  async pendingChanges(): Promise<PendingChange[]> {
-    const rows = await this.db.getAllAsync<FuelLogRow>(
-      `SELECT * FROM fuel_logs
-       WHERE dirty = 1 AND error IS NULL AND server_copy IS NULL ORDER BY rowid`,
-      [],
-    );
-    return rows.map((row) => ({
-      id: row.id,
-      vehicleId: row.vehicle_id,
-      entry: entryOf(row),
-      revision: row.revision,
-      isDeleted: row.deleted === 1,
-      edits: row.edits,
-    }));
-  }
-
-  /** Recorded before a create goes out: from here on the server may have the row. */
-  markSent(id: string): Promise<void> {
-    return this.write(async () => {
-      await this.db.runAsync('UPDATE fuel_logs SET sent = 1 WHERE id = ?', [id]);
-    });
-  }
-
-  /**
-   * The server's answer to a create or an update. If the row was edited while
-   * it was on its way, only the version is taken and the edit stays unsent. A
-   * repeated create is answered with what was stored the first time, which may
-   * be older than the row, so there the contents are compared too.
-   */
-  confirmSaved(change: PendingChange, saved: ServerFuelLog): Promise<void> {
-    return this.write(async () => {
-      const row = await this.row(change.id);
-      if (!row) return;
-      const isCurrent = row.edits === change.edits && row.deleted === 0;
-      const wasCreate = change.revision === null;
-      if (isCurrent && (!wasCreate || isSameEntry(change.entry, saved))) {
-        await this.store(saved);
-      } else {
-        await this.rebase(saved);
-      }
-    });
-  }
-
-  /** The server has no such row any more, whoever deleted it. */
-  confirmGone(id: string): Promise<void> {
-    return this.write(async () => {
-      await this.db.runAsync('DELETE FROM fuel_logs WHERE id = ?', [id]);
-    });
-  }
-
-  /** Holds the change back until the user acts. A refused delete is shown again. */
-  markRefused(change: PendingChange, message: string): Promise<void> {
-    return this.write(async () => {
-      await this.db.runAsync(
-        'UPDATE fuel_logs SET error = ?, deleted = 0 WHERE id = ? AND edits = ?',
-        [message, change.id, change.edits],
-      );
-    });
-  }
 
   cursor(): Promise<string | null> {
     return this.meta(CURSOR);
@@ -264,11 +193,14 @@ export class LocalStore {
           [vehicle.id, JSON.stringify(vehicle), role],
         );
       }
-      for (const log of page.fuelLogs) await this.applyServerLog(log);
-      for (const id of page.deletedFuelLogIds) {
-        await this.db.runAsync('DELETE FROM fuel_logs WHERE id = ?', [id]);
-      }
+      for (const log of page.fuelLogs) await this.fuelLogs.applyFromServer(log);
+      for (const paper of page.papers) await this.papers.applyFromServer(paper);
+      for (const file of page.files) await this.files.applyFromServer(file);
+      for (const id of page.deleted.fuelLogs) await this.fuelLogs.remove(id);
+      for (const id of page.deleted.papers) await this.papers.remove(id);
+      for (const id of page.deleted.files) await this.files.remove(id);
       await this.applyAccess(page.vehicleIds);
+      if (!page.hasMore) await this.files.removeOrphans();
       await this.setMeta(CURSOR, page.cursor);
     });
   }
@@ -280,91 +212,48 @@ export class LocalStore {
   /** Forgets what the server said, keeping what it has not been told, before a full resync. */
   resetForFullSync(): Promise<void> {
     return this.transaction(async () => {
+      // Contents stay on disk, for `reconcile` to match with the rows the feed brings back.
+      await this.db.runAsync('DELETE FROM paper_files WHERE dirty = 0', []);
       await this.db.runAsync('DELETE FROM fuel_logs WHERE dirty = 0', []);
+      await this.db.runAsync(
+        `DELETE FROM papers WHERE dirty = 0 AND NOT (${paperShape.keepWhenLost})`,
+        [],
+      );
       await this.db.runAsync('DELETE FROM meta WHERE key = ?', [CURSOR]);
     });
   }
 
   /** Forgets everything, at sign-out. */
-  wipe(): Promise<void> {
-    return this.transaction(async () => {
-      for (const table of ['fuel_logs', 'vehicles', 'meta']) {
+  async wipe(): Promise<void> {
+    await this.transaction(async () => {
+      for (const table of ['fuel_logs', 'papers', 'paper_files', 'vehicles', 'meta']) {
         await this.db.runAsync(`DELETE FROM ${table}`, []);
       }
     });
+    await this.files.reconcile();
   }
 
   // --- Internals --------------------------------------------------------------
 
-  private async applyServerLog(log: ServerFuelLog) {
-    const row = await this.row(log.id);
-    if (!row || row.dirty === 0) return this.store(log);
-    // The feed repeats a row when sharing changes; it says nothing new.
-    if (row.revision === log.revision) return;
-
-    // Deleting wins over an edit made elsewhere; it goes out against this version.
-    // So does a create whose answer was lost: this is that answer.
-    if (row.deleted === 1 || row.revision === null) {
-      if (row.deleted === 0 && isSameEntry(entryOf(row), log)) return this.store(log);
-      return this.rebase(log);
-    }
-    if (isSameEntry(entryOf(row), log)) return this.store(log);
-    await this.db.runAsync('UPDATE fuel_logs SET server_copy = ?, error = NULL WHERE id = ?', [
-      JSON.stringify(log),
-      log.id,
-    ]);
-  }
-
-  /** Drops vehicles the user can no longer open, except for fill-ups never sent. */
+  /** Drops vehicles the user can no longer open, except for changes never sent. */
   private async applyAccess(vehicleIds: string[]) {
     const open = JSON.stringify(vehicleIds);
-    const isOpen = '(SELECT value FROM json_each(?))';
-
-    // Back again after being lost: its fill-ups may now go through.
     await this.db.runAsync(
-      `UPDATE fuel_logs SET error = NULL
-       WHERE error = ? AND vehicle_id IN ${isOpen}`,
-      [ACCESS_LOST, open],
-    );
-    await this.db.runAsync(`UPDATE vehicles SET access_lost = (id NOT IN ${isOpen})`, [open]);
-    await this.db.runAsync(
-      `DELETE FROM fuel_logs WHERE vehicle_id NOT IN ${isOpen} AND (dirty = 0 OR deleted = 1)`,
+      'UPDATE vehicles SET access_lost = (id NOT IN (SELECT value FROM json_each(?)))',
       [open],
     );
-    await this.db.runAsync(
-      `UPDATE fuel_logs SET error = ?, server_copy = NULL WHERE vehicle_id NOT IN ${isOpen}`,
-      [ACCESS_LOST, open],
-    );
+    await this.fuelLogs.applyAccess(open);
+    await this.papers.applyAccess(open);
     await this.dropEmptyLostVehicles();
   }
 
   private async dropEmptyLostVehicles() {
     await this.db.runAsync(
-      `DELETE FROM vehicles
-       WHERE access_lost = 1 AND id NOT IN (SELECT vehicle_id FROM fuel_logs)`,
+      `DELETE FROM vehicles WHERE access_lost = 1
+         AND id NOT IN (SELECT vehicle_id FROM fuel_logs)
+         AND id NOT IN (SELECT vehicle_id FROM papers)`,
       [],
     );
-  }
-
-  /** Moves a change that is still to be sent on top of the server's version. */
-  private async rebase(theirs: ServerFuelLog) {
-    await this.db.runAsync(
-      'UPDATE fuel_logs SET revision = ?, base = ?, error = NULL WHERE id = ?',
-      [theirs.revision, JSON.stringify(theirs), theirs.id],
-    );
-  }
-
-  /** The row exactly as the server has it, with nothing left to send. */
-  private async store(log: ServerFuelLog) {
-    await this.db.runAsync(
-      `INSERT OR REPLACE INTO fuel_logs (id, vehicle_id, ${ENTRY_COLUMNS}, revision, sent)
-       VALUES (?, ?, ${ENTRY_MARKS}, ?, 1)`,
-      [log.id, log.vehicleId, ...entryParams(log), log.revision],
-    );
-  }
-
-  private row(id: string) {
-    return this.db.getFirstAsync<FuelLogRow>('SELECT * FROM fuel_logs WHERE id = ?', [id]);
   }
 
   private async meta(key: string) {
@@ -402,47 +291,6 @@ export class LocalStore {
       }
     });
   }
-}
-
-const ENTRY_FIELDS = [
-  'date',
-  'odometer',
-  'quantity',
-  'price',
-  'total_cost',
-  'is_full_tank',
-  'payment_method',
-  'location',
-  'notes',
-];
-const ENTRY_COLUMNS = ENTRY_FIELDS.join(', ');
-const ENTRY_MARKS = ENTRY_FIELDS.map(() => '?').join(', ');
-const ENTRY_SET = ENTRY_FIELDS.map((field) => `${field} = ?`).join(', ');
-
-function entryParams(entry: FuelEntry): SqlValue[] {
-  return [
-    entry.date,
-    entry.odometer,
-    entry.quantity,
-    entry.price,
-    entry.totalCost,
-    entry.isFullTank === null ? null : Number(entry.isFullTank),
-    entry.paymentMethod,
-    entry.location,
-    entry.notes,
-  ];
-}
-
-/** What the server has for a row about to change here: the row itself, if it was clean. */
-function baseOf(row: FuelLogRow): string | null {
-  if (row.dirty === 1 || row.revision === null) return row.base;
-  const theirs: ServerFuelLog = {
-    ...entryOf(row),
-    id: row.id,
-    vehicleId: row.vehicle_id,
-    revision: row.revision,
-  };
-  return JSON.stringify(theirs);
 }
 
 function toLocalVehicle(row: VehicleRow): LocalVehicle {

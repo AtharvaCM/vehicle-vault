@@ -1,24 +1,21 @@
-import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FuelType } from '@vehicle-vault/shared';
-import * as Haptics from 'expo-haptics';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, type TextInput, View } from 'react-native';
+import { Alert, StyleSheet, Switch, type TextInput, View } from 'react-native';
 
 import { Button } from '../components/Button';
+import { DateField } from '../components/DateField';
 import { Field } from '../components/Field';
-import { Icon } from '../components/Icon';
 import { Notice } from '../components/Notice';
 import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
-import { radius, usePalette } from '../components/theme';
+import { usePalette } from '../components/theme';
 import { VehicleRow } from '../components/VehicleRow';
-import { canAddFuel } from '../lib/access';
+import { canEdit } from '../lib/access';
 import type { LocalFuelLog } from '../lib/db/fuelLogRow';
 import type { LocalVehicle } from '../lib/db/localStore';
 import {
-  dayAsLocal,
   dayAsUtc,
   kilometres,
   money,
@@ -37,9 +34,9 @@ import {
   readFuelForm,
 } from '../lib/fuelForm';
 import { newId } from '../lib/id';
-import { reportError } from '../lib/sentry';
 import type { RootParams } from '../navigation/types';
-import { useFuelLog, useSync, useVehicles } from '../state/account';
+import { useFuelLog, useVehicles } from '../state/account';
+import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'Fuel'>;
 
@@ -52,14 +49,14 @@ export function FuelScreen({ route, navigation }: Props) {
 
   if (fuelLogId && !log) return <Message>This fill-up was deleted.</Message>;
 
-  const open = vehicles.filter(canAddFuel);
+  const open = vehicles.filter(canEdit);
   const vehicle = vehicleId
     ? vehicles.find(({ id }) => id === vehicleId)
     : open.length === 1
       ? open[0]
       : undefined;
 
-  if (vehicle && (canAddFuel(vehicle) || log)) {
+  if (vehicle && (canEdit(vehicle) || log)) {
     // A new key starts a new form: the widget can open another vehicle's over this one.
     return (
       <FuelForm
@@ -110,13 +107,12 @@ function FuelForm({
   navigation: Props['navigation'];
 }) {
   const palette = usePalette();
-  const { change } = useSync();
+  const { isSaving, save } = useSave();
   const [values, setValues] = useState<FuelFormValues>(() =>
     log ? formFrom(log) : emptyForm(dayAsUtc(new Date())),
   );
   const [errors, setErrors] = useState<FuelFormErrors>({});
   const [showsMore, setShowsMore] = useState(log !== undefined);
-  const [isSaving, setIsSaving] = useState(false);
   const quantityInput = useRef<TextInput>(null);
   const odometerInput = useRef<TextInput>(null);
 
@@ -131,26 +127,9 @@ function FuelForm({
     setErrors((current) => ({ ...current, [field]: undefined }));
   };
 
-  const run = async (work: Parameters<typeof change>[0]) => {
-    if (isSaving) return;
-    setIsSaving(true);
-    try {
-      await change(work);
-      void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm).catch(
-        () => undefined,
-      );
-      navigation.goBack();
-    } catch (error) {
-      reportError('save', error);
-      setIsSaving(false);
-      Alert.alert(
-        'Not saved',
-        'This phone could not store it. Check that it has free space, then try again.',
-      );
-    }
-  };
+  const run = (work: Parameters<typeof save>[0]) => save(work, () => navigation.goBack());
 
-  const save = () => {
+  const submit = () => {
     const read = readFuelForm(values, vehicle.fuelType);
     if ('errors' in read) {
       setErrors(read.errors);
@@ -181,15 +160,6 @@ function FuelForm({
       },
     ]);
 
-  const pickDate = () =>
-    DateTimePickerAndroid.open({
-      value: dayAsLocal(values.date),
-      maximumDate: new Date(),
-      onChange: (event, date) => {
-        if (event.type === 'set' && date) set('date')(dayAsUtc(date));
-      },
-    });
-
   const price = computedPrice(values);
   const reading = parseNumber(values.odometer);
   const isBehind = !log && reading < vehicle.latestOdometer;
@@ -199,7 +169,7 @@ function FuelForm({
     <Screen
       footer={
         vehicle.accessLost ? undefined : (
-          <Button onPress={save} busy={isSaving}>
+          <Button onPress={submit} busy={isSaving}>
             {theirs ? 'Keep this version' : 'Save'}
           </Button>
         )
@@ -305,15 +275,13 @@ function FuelForm({
         </View>
       )}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Date, ${shortDate(values.date)}`}
-        onPress={pickDate}
-        style={[styles.date, { backgroundColor: palette.card, borderColor: palette.line }]}
-      >
-        <Icon name="calendar" size={20} color={palette.fg3} />
-        <Text>{shortDate(values.date)}</Text>
-      </Pressable>
+      <DateField
+        label="Date"
+        isPlain
+        value={values.date}
+        onChange={set('date')}
+        maximumDate={new Date()}
+      />
 
       {showsMore ? (
         <>
@@ -369,14 +337,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  date: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderRadius: radius.control,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
 });

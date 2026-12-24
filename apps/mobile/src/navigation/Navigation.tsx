@@ -14,6 +14,9 @@ import { fonts, useIsDark, usePalette } from '../components/theme';
 import { AccountScreen } from '../screens/AccountScreen';
 import { FuelScreen } from '../screens/FuelScreen';
 import { GarageScreen } from '../screens/GarageScreen';
+import { PaperFormScreen } from '../screens/PaperFormScreen';
+import { PaperScreen } from '../screens/PaperScreen';
+import { PapersScreen } from '../screens/PapersScreen';
 import { SignInScreen } from '../screens/SignInScreen';
 import { VehicleScreen } from '../screens/VehicleScreen';
 import { useAccountState } from '../state/account';
@@ -65,6 +68,9 @@ export function Navigation() {
           <>
             <Stack.Screen name="Tabs" component={TabScreens} options={{ headerShown: false }} />
             <Stack.Screen name="Vehicle" component={VehicleScreen} options={{ title: '' }} />
+            <Stack.Screen name="Papers" component={PapersScreen} options={{ title: '' }} />
+            <Stack.Screen name="Paper" component={PaperScreen} options={{ title: '' }} />
+            <Stack.Screen name="PaperForm" component={PaperFormScreen} options={{ title: '' }} />
             <Stack.Screen name="Fuel" component={FuelScreen} options={{ title: '' }} />
           </>
         )}

@@ -6,7 +6,7 @@ import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { reportError } from '../lib/sentry';
 import { useAccountState, useSync, useSyncStatus } from '../state/account';
-import { syncMessage } from './syncMessage';
+import { changesWords, syncMessage } from './syncMessage';
 
 export function AccountScreen() {
   const { signOut } = useAccountState();
@@ -27,8 +27,8 @@ export function AccountScreen() {
     Alert.alert(
       'Sign out?',
       unsent
-        ? `${unsent === 1 ? '1 fill-up has' : `${unsent} fill-ups have`} not been sent. They stay on this phone, and are sent when you sign in here again as ${account.user.email}.`
-        : 'Your vehicles and fill-ups are removed from this phone. They stay in your account.',
+        ? `${changesWords(unsent, status?.onlyFillUps ?? false)} not sent yet. They stay on this phone, and are sent when you sign in here again as ${account.user.email}.`
+        : 'Your vehicles, fill-ups and papers are removed from this phone. They stay in your account.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign out', style: 'destructive', onPress: leave },

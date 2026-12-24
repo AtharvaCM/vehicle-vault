@@ -8,6 +8,7 @@ import { LocalStore } from '../lib/db/localStore';
 import { SyncEngine } from '../lib/sync/syncEngine';
 import type { RootParams } from '../navigation/types';
 import { FakeServer, VEHICLE_ID } from '../test/fakeServer';
+import { MemoryFiles } from '../test/memoryFiles';
 import { openNodeDatabase } from '../test/nodeDatabase';
 import { FuelScreen } from './FuelScreen';
 
@@ -51,7 +52,7 @@ describe('FuelScreen', () => {
 
   beforeEach(async () => {
     server = new FakeServer();
-    mockStore = await LocalStore.open(openNodeDatabase());
+    mockStore = await LocalStore.open(openNodeDatabase(), new MemoryFiles());
     engine = new SyncEngine(server, mockStore);
     await engine.sync();
   });

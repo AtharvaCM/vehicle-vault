@@ -14,10 +14,12 @@ import { AppState } from 'react-native';
 
 import type { AuthUser } from '@vehicle-vault/shared';
 
+import { download } from '../lib/api/download';
 import { SessionClient } from '../lib/api/sessionClient';
 import { forgetGoogleAccount } from '../lib/auth/google';
 import { type Session, sessionStore } from '../lib/auth/session';
 import type { LocalStore } from '../lib/db/localStore';
+import type { LocalPaperFile } from '../lib/db/paperRow';
 import { openStore } from '../lib/db/openStore';
 import { apiBaseUrl } from '../lib/env';
 import { reportError } from '../lib/sentry';
@@ -68,11 +70,12 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const enter = useCallback(
     async (session: Session) => {
       const store = await openStore(session.user.id);
-      const client = new SessionClient(apiBaseUrl(), session, {
+      const hooks = {
         onRefreshed: sessionStore.save,
         // What is on the phone stays: signing in again picks up where it was.
         onExpired: () => void leave('Your session has ended. Sign in again to keep syncing.'),
-      });
+      };
+      const client = new SessionClient(apiBaseUrl(), session, hooks, download);
       const engine = new SyncEngine(client, store, (error) => reportError('sync', error));
       const account = { user: session.user, store, client, engine };
       current.current = account;
@@ -103,7 +106,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         const account = current.current;
         if (!account) return;
         const ended = account.client.signOut();
-        // Fill-ups that never got out are kept for the next time this account signs in.
+        // Changes that never got out are kept for the next time this account signs in.
         const { unsent } = await account.store.counts();
         if (unsent === 0) await account.store.wipe();
         await leave(null);
@@ -141,6 +144,8 @@ type SyncState = {
   sync: () => Promise<void>;
   /** Runs a change to the store, shows it at once, and sends it when it can. */
   change: (work: (store: LocalStore) => Promise<void>) => Promise<void>;
+  /** Brings a file of a paper to this phone now. */
+  fetchFile: (file: LocalPaperFile) => Promise<void>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -180,6 +185,14 @@ function SyncProvider({
     [account, refresh, sync],
   );
 
+  const fetchFile = useCallback(
+    async (file: LocalPaperFile) => {
+      await account.engine.fetchFile(file);
+      await refresh();
+    },
+    [account, refresh],
+  );
+
   useEffect(() => {
     // NetInfo answers at once with the state now, which covers the first sync.
     const stopNet = NetInfo.addEventListener(({ isConnected }) => {
@@ -196,8 +209,8 @@ function SyncProvider({
   }, [sync]);
 
   const value = useMemo(
-    () => ({ account, isSyncing, outcome, sync, change }),
-    [account, isSyncing, outcome, sync, change],
+    () => ({ account, isSyncing, outcome, sync, change, fetchFile }),
+    [account, isSyncing, outcome, sync, change, fetchFile],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
@@ -220,8 +233,15 @@ export const useFuelLogs = (vehicleId: string) =>
   useLocal(['fuel-logs', vehicleId], (store) => store.listFuelLogs(vehicleId));
 export const useFuelLog = (id: string | undefined) =>
   useLocal(['fuel-log', id ?? null], async (store) => (id ? store.getFuelLog(id) : null));
+export const usePapers = (vehicleId: string) =>
+  useLocal(['papers', vehicleId], (store) => store.listPapers(vehicleId));
+export const usePaper = (id: string | undefined) =>
+  useLocal(['paper', id ?? null], async (store) => (id ? store.papers.get(id) : null));
+export const usePaperFiles = (paperId: string) =>
+  useLocal(['paper-files', paperId], (store) => store.files.list(paperId));
 export const useSyncStatus = () =>
   useLocal(['status'], async (store) => ({
     ...(await store.counts()),
+    onlyFillUps: await store.onlyFillUpsUnsent(),
     lastSyncedAt: await store.lastSyncedAt(),
   }));

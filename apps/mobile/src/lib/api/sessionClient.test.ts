@@ -1,5 +1,6 @@
 import type { Session } from '../auth/session';
 import { ApiError, OfflineError, SessionExpiredError } from './errors';
+import type { Download } from './download';
 import { SessionClient } from './sessionClient';
 
 const user = {
@@ -23,6 +24,11 @@ describe('SessionClient', () => {
   let validToken: string;
   let refresh: () => Reply;
   let client: SessionClient;
+  const downloads: string[] = [];
+  const download: Download = async (url, _toUri, token) => {
+    downloads.push(`${url} ${token}`);
+    if (token !== validToken) throw new ApiError(401, 'Unauthorized');
+  };
 
   beforeEach(() => {
     onRefreshed.mockClear();
@@ -30,7 +36,8 @@ describe('SessionClient', () => {
     refreshes.length = 0;
     validToken = 'access-2';
     refresh = () => ({ status: 200, body: { data: session(2) } });
-    client = new SessionClient('http://api.test', session(1), { onRefreshed, onExpired });
+    downloads.length = 0;
+    client = new SessionClient('http://api.test', session(1), { onRefreshed, onExpired }, download);
     global.fetch = jest.fn(async (url: string, init: RequestInit) => {
       const headers = init.headers as Record<string, string>;
       let reply: Reply;
@@ -92,5 +99,13 @@ describe('SessionClient', () => {
       text: async () => '<html>Hotel Wi-Fi</html>',
     })) as unknown as typeof fetch;
     await expect(client.call('/a')).rejects.toBeInstanceOf(OfflineError);
+  });
+
+  it('refreshes for a download as for any call', async () => {
+    await client.download('/attachments/1/file', 'file:///cache/1.pdf');
+    expect(downloads).toEqual([
+      'http://api.test/attachments/1/file access-1',
+      'http://api.test/attachments/1/file access-2',
+    ]);
   });
 });

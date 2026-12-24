@@ -8,7 +8,7 @@
 #                                                             running to use by hand
 #
 # Starts a Postgres container, applies the migrations, runs the built API and
-# Metro, seeds one account with two vehicles, and installs the debug build. All
+# Metro, seeds one account with two vehicles and a policy, and installs the debug build. All
 # of it stops when the script does; the database goes with it.
 #
 # Needs Docker, adb, maestro, JDK 17 or 21, and a booted emulator with a "Google

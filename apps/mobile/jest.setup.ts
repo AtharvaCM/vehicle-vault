@@ -34,6 +34,27 @@ jest.mock('react-native-android-widget', () => ({
   requestWidgetUpdate: jest.fn(async () => undefined),
 }));
 
+jest.mock('expo-file-system/legacy', () => ({
+  deleteAsync: jest.fn(async () => undefined),
+  downloadAsync: jest.fn(),
+  getContentUriAsync: jest.fn(async (uri: string) => uri.replace('file:', 'content:')),
+  getInfoAsync: jest.fn(async () => ({ exists: true, size: 1000 })),
+}));
+jest.mock('expo-intent-launcher', () => ({ startActivityAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-image-picker', () => ({
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  launchCameraAsync: jest.fn(),
+  launchImageLibraryAsync: jest.fn(),
+}));
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
+jest.mock('expo-image-manipulator', () => {
+  const context = {
+    resize: jest.fn(),
+    renderAsync: async () => ({ saveAsync: async () => ({ uri: 'file:///cache/small.jpg' }) }),
+  };
+  return { ImageManipulator: { manipulate: () => context }, SaveFormat: { JPEG: 'jpeg' } };
+});
+
 // TanStack Query puts cache notifications on a timer, which lands outside act()
 // and makes React warn. Running them at once keeps each inside its cause.
 require('@tanstack/react-query').notifyManager.setScheduler((callback: () => void) => callback());
