@@ -1,3 +1,22 @@
+# [1.124.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.123.7...v1.124.0) (2026-12-24)
+
+
+### Bug Fixes
+
+* **mobile:** open the widget's vehicle after the process was stopped ([7aafcdc](https://github.com/AtharvaCM/vehicle-vault/commit/7aafcdcdcaef9fd4b789541ea7383f0bfd85973e))
+* **mobile:** real file names on upload, and one store per account ([0ee50e8](https://github.com/AtharvaCM/vehicle-vault/commit/0ee50e86e210ed2d3630e270c0a7f5dda61e187d))
+* **mobile:** typecheck without a built shared package ([2879f0a](https://github.com/AtharvaCM/vehicle-vault/commit/2879f0ae833543c4184efaf2cb9224ccb8319961))
+
+
+### Features
+
+* **api:** sync groundwork for an offline client ([3d6aa2c](https://github.com/AtharvaCM/vehicle-vault/commit/3d6aa2c470c3b475411ba782cb892c1ce4b056e3))
+* **api:** sync reminders to the phone, and complete them offline ([121b615](https://github.com/AtharvaCM/vehicle-vault/commit/121b615bcb794aea77324d918ff8ac963f15cc90))
+* **auth:** native Google sign-in and a refresh grace window ([296c172](https://github.com/AtharvaCM/vehicle-vault/commit/296c1726be56a24ec075f9d7809075bc6510d90a))
+* **mobile:** offline-first Android app with fuel logs, sync and a widget ([66884e3](https://github.com/AtharvaCM/vehicle-vault/commit/66884e3d569ce0880c94a030c6da59432c1f315a))
+* **mobile:** papers that open, and can be added, with no signal ([ff26a80](https://github.com/AtharvaCM/vehicle-vault/commit/ff26a80841e0a732e87a758c2c81012c3139f54e))
+* **mobile:** reminders with no signal, and alerts when they fall due ([4d1546e](https://github.com/AtharvaCM/vehicle-vault/commit/4d1546e3a26e4fa94501e042f820b357e9d3bdc9))
+
 ## [1.123.7](https://github.com/AtharvaCM/vehicle-vault/compare/v1.123.6...v1.123.7) (2026-11-24)
 
 
