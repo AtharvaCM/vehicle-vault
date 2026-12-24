@@ -123,6 +123,33 @@ export const MIGRATIONS = [
   CREATE INDEX reminders_by_vehicle ON reminders (vehicle_id);
   DELETE FROM meta WHERE key = 'cursor';
   `,
+  // Service records. The sync columns mean what they do in fuel_logs.
+  `
+  CREATE TABLE services (
+    id TEXT PRIMARY KEY NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    date TEXT NOT NULL,
+    odometer INTEGER NOT NULL,
+    total_cost REAL NOT NULL,
+    workshop TEXT,
+    notes TEXT,
+    next_due_date TEXT,
+    next_due_odometer INTEGER,
+    -- What only the web app can change, as JSON.
+    details TEXT NOT NULL,
+    revision INTEGER,
+    dirty INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sent INTEGER NOT NULL DEFAULT 0,
+    edits INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    base TEXT,
+    server_copy TEXT
+  );
+  CREATE INDEX services_by_vehicle ON services (vehicle_id, date);
+  DELETE FROM meta WHERE key = 'cursor';
+  `,
 ];
 
 export async function migrate(db: SqlDatabase): Promise<void> {

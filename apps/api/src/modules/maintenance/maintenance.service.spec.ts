@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { GoneException, NotFoundException, PreconditionFailedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   MaintenanceCategory,
@@ -15,7 +15,6 @@ describe('MaintenanceService', () => {
   type MaintenanceRecordDelegateMock = {
     count: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
-    delete: ReturnType<typeof vi.fn>;
     findFirst: ReturnType<typeof vi.fn>;
     findMany: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
@@ -30,7 +29,11 @@ describe('MaintenanceService', () => {
       findMany: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
     };
+    attachment: { updateMany: ReturnType<typeof vi.fn> };
+    claim: { updateMany: ReturnType<typeof vi.fn> };
+    withDeleted: { maintenanceRecord: { findUnique: ReturnType<typeof vi.fn> } };
   };
 
   const createdAt = new Date('2026-03-20T00:00:00.000Z');
@@ -86,13 +89,21 @@ describe('MaintenanceService', () => {
     maintenanceRecord: {
       count: vi.fn(),
       create: vi.fn(),
-      delete: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
       update: vi.fn(),
     },
     vehicle: { findUnique: vi.fn() },
-    reminder: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    reminder: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    attachment: { updateMany: vi.fn() },
+    claim: { updateMany: vi.fn() },
+    withDeleted: { maintenanceRecord: { findUnique: vi.fn() } },
   };
 
   const vehiclesService = {
@@ -510,6 +521,7 @@ describe('MaintenanceService', () => {
         id: 'record-1',
       },
       data: {
+        updatedAt: expect.any(Date),
         category: undefined,
         serviceDate: undefined,
         odometer: undefined,
@@ -576,14 +588,31 @@ describe('MaintenanceService', () => {
     );
   });
 
-  it('deletes linked attachment objects when a maintenance record is removed', async () => {
+  it('marks a removed record deleted, with its files, and frees its reminder and claim', async () => {
     prisma.maintenanceRecord.findFirst = vi.fn().mockResolvedValue({
       ...record,
       attachments: [{ fileName: 'receipt-1.pdf' }],
     });
-    prisma.maintenanceRecord.delete = vi.fn().mockResolvedValue({ id: 'record-1' });
+    const deleted = { data: { deletedAt: expect.any(Date) } };
 
-    const result = await service.deleteRecord('user-1', 'record-1');
+    const result = await service.deleteRecord('user-1', 'record-1', 7);
+
+    expect(prisma.maintenanceRecord.update).toHaveBeenCalledWith({
+      where: { id: 'record-1', revision: 7 },
+      ...deleted,
+    });
+    expect(prisma.attachment.updateMany).toHaveBeenCalledWith({
+      where: { maintenanceRecordId: 'record-1' },
+      ...deleted,
+    });
+    expect(prisma.reminder.updateMany).toHaveBeenCalledWith({
+      where: { sourceMaintenanceRecordId: 'record-1' },
+      data: { sourceMaintenanceRecordId: null },
+    });
+    expect(prisma.claim.updateMany).toHaveBeenCalledWith({
+      where: { maintenanceRecordId: 'record-1' },
+      data: { maintenanceRecordId: null },
+    });
 
     expect(storageService.deleteObject).toHaveBeenCalledWith('receipt-1.pdf');
     expect(result).toEqual({
@@ -591,6 +620,84 @@ describe('MaintenanceService', () => {
       deleted: true,
     });
   });
+  describe('for a phone that saves offline', () => {
+    const id = '7b0c4b0e-6a0e-4b7e-9a63-0d6f3c0f3a11';
+    const payload = {
+      id,
+      category: MaintenanceCategory.EngineOil,
+      serviceDate: serviceDate.toISOString(),
+      odometer: 12345,
+      totalCost: 2499,
+    };
+
+    it('stores a create under the id it came with', async () => {
+      prisma.withDeleted.maintenanceRecord.findUnique.mockResolvedValue(null);
+      prisma.maintenanceRecord.create.mockResolvedValue({ ...record, id, revision: 4 });
+
+      const result = await service.createForVehicle('user-1', 'vehicle-1', payload);
+
+      expect(prisma.maintenanceRecord.create.mock.calls[0]![0].data).toMatchObject({ id });
+      expect(result).toMatchObject({ id, revision: 4 });
+    });
+
+    it('answers a repeated create with the stored record, and does nothing twice', async () => {
+      prisma.withDeleted.maintenanceRecord.findUnique.mockResolvedValue({
+        ...record,
+        id,
+        deletedAt: null,
+      });
+
+      await expect(service.createForVehicle('user-1', 'vehicle-1', payload)).resolves.toMatchObject(
+        { id },
+      );
+      expect(prisma.maintenanceRecord.create).not.toHaveBeenCalled();
+      expect(prisma.reminder.create).not.toHaveBeenCalled();
+      expect(auditService.track).not.toHaveBeenCalled();
+    });
+
+    it('does not bring a deleted record back', async () => {
+      prisma.withDeleted.maintenanceRecord.findUnique.mockResolvedValue({
+        ...record,
+        id,
+        deletedAt: new Date(),
+      });
+
+      await expect(service.createForVehicle('user-1', 'vehicle-1', payload)).rejects.toBeInstanceOf(
+        GoneException,
+      );
+    });
+
+    it('refuses an edit made on an older version', async () => {
+      prisma.maintenanceRecord.findFirst.mockResolvedValue(record);
+      prisma.maintenanceRecord.update.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('none', { code: 'P2025', clientVersion: 'test' }),
+      );
+
+      await expect(
+        service.updateRecord('user-1', 'record-1', { notes: 'x' }, 3),
+      ).rejects.toBeInstanceOf(PreconditionFailedException);
+      expect(prisma.maintenanceRecord.update.mock.calls[0]![0].where).toEqual({
+        id: 'record-1',
+        revision: 3,
+      });
+    });
+
+    it('clears what is sent as null and leaves what is not sent', async () => {
+      prisma.maintenanceRecord.findFirst.mockResolvedValue(record);
+      prisma.maintenanceRecord.update.mockResolvedValue({ ...record, nextDueDate: null });
+
+      await service.updateRecord('user-1', 'record-1', { nextDueDate: null, notes: null });
+
+      const { data } = prisma.maintenanceRecord.update.mock.calls[0]![0];
+      expect(data).toMatchObject({ nextDueDate: null, notes: null });
+      expect(data.nextDueOdometer).toBeUndefined();
+      expect(data.workshopName).toBeUndefined();
+      expect(data.lineItems).toBeUndefined();
+      // Written even when only line items change, or the revision would not move.
+      expect(data.updatedAt).toBeInstanceOf(Date);
+    });
+  });
+
   describe('the reminder a logged service answers (`reminderId`)', () => {
     const handoff = { before: { id: 'reminder-due' }, next: null, now: new Date() };
     const input = {

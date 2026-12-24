@@ -6,7 +6,10 @@ describe('soft-delete filter', () => {
   it('knows what makes a row of each model live', () => {
     expect(liveFilterFor('FuelLog')).toEqual({ deletedAt: null });
     // No marker of its own: hidden through the vehicle it belongs to.
-    expect(liveFilterFor('MaintenanceRecord')).toEqual({ vehicle: { deletedAt: null } });
+    expect(liveFilterFor('Accessory')).toEqual({ vehicle: { deletedAt: null } });
+    expect(liveFilterFor('MaintenanceLineItem')).toEqual({
+      maintenanceRecord: { deletedAt: null },
+    });
     expect(liveFilterFor('Claim')).toEqual({ insurancePolicy: { deletedAt: null } });
     expect(liveFilterFor('User')).toBeNull();
   });

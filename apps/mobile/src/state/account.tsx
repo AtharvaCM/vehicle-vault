@@ -259,6 +259,10 @@ export const useReminders = (vehicleId: string) =>
   useLocal(['reminders', vehicleId], (store) => store.listReminders(vehicleId));
 export const useReminder = (id: string | undefined) =>
   useLocal(['reminder', id ?? null], async (store) => (id ? store.reminders.get(id) : null));
+export const useServices = (vehicleId: string) =>
+  useLocal(['services', vehicleId], (store) => store.listServices(vehicleId));
+export const useService = (id: string | undefined) =>
+  useLocal(['service', id ?? null], async (store) => (id ? store.services.get(id) : null));
 export const useUpcoming = () =>
   useLocal(['upcoming'], async (store) =>
     upcoming(

@@ -5,7 +5,7 @@ import { FuelType, VehicleRole, VehicleType } from '@vehicle-vault/shared';
 import { ApiError, OfflineError } from '../lib/api/errors';
 import type { RequestOptions } from '../lib/api/request';
 
-type Type = 'fuel_log' | 'reminder' | 'document' | 'attachment';
+type Type = 'fuel_log' | 'reminder' | 'service_record' | 'document' | 'attachment';
 type NewRow = Record<string, unknown> & {
   id: string;
   vehicleId: string;
@@ -67,6 +67,10 @@ export class FakeServer {
     this.put({ ...reminderRow(reminder), id: reminder.id, vehicleId: VEHICLE_ID });
   }
 
+  addServiceElsewhere(service: Record<string, unknown> & { id: string }) {
+    this.put({ ...serviceRow(service), id: service.id, vehicleId: VEHICLE_ID });
+  }
+
   private async answer<T>(call: string, work: () => T): Promise<T> {
     this.calls.push(call);
     const fault = this.faults.shift();
@@ -86,6 +90,9 @@ export class FakeServer {
     }
     if (method === 'POST' && parts[2] === 'reminders') {
       return this.create(options.body, parts[1]!, reminderRow);
+    }
+    if (method === 'POST' && parts[2] === 'maintenance-records') {
+      return this.create(options.body, parts[1]!, serviceRow);
     }
     if (method === 'POST' && parts[0] === 'vehicles') {
       return this.create(options.body, parts[1]!, (input) => paperRow(input, parts[1]!));
@@ -177,6 +184,7 @@ export class FakeServer {
         })),
       fuelLogs: live('fuel_log'),
       reminders: live('reminder'),
+      serviceRecords: live('service_record'),
       documents: [...live('document'), ...this.extra.documents],
       attachments: live('attachment'),
       deleted: [
@@ -197,6 +205,19 @@ const reminderRow = (input: Input) => ({
   table: 'reminder' as const,
   type: 'service',
   status: 'upcoming',
+  createdAt: AT,
+  updatedAt: AT,
+  ...input,
+});
+
+/** A service record as the API answers with it. */
+const serviceRow = (input: Input) => ({
+  table: 'service_record' as const,
+  category: 'engine_oil',
+  serviceDate: AT,
+  odometer: 12_000,
+  totalCost: 0,
+  status: 'confirmed',
   createdAt: AT,
   updatedAt: AT,
   ...input,

@@ -22,6 +22,9 @@ import { PapersScreen } from '../screens/PapersScreen';
 import { ReminderFormScreen } from '../screens/ReminderFormScreen';
 import { ReminderScreen } from '../screens/ReminderScreen';
 import { RemindersScreen } from '../screens/RemindersScreen';
+import { ServiceFormScreen } from '../screens/ServiceFormScreen';
+import { ServiceScreen } from '../screens/ServiceScreen';
+import { ServicesScreen } from '../screens/ServicesScreen';
 import { SignInScreen } from '../screens/SignInScreen';
 import { UpcomingScreen } from '../screens/UpcomingScreen';
 import { VehicleScreen } from '../screens/VehicleScreen';
@@ -97,6 +100,13 @@ export function Navigation() {
             <Stack.Screen
               name="ReminderForm"
               component={ReminderFormScreen}
+              options={{ title: '' }}
+            />
+            <Stack.Screen name="Services" component={ServicesScreen} options={{ title: '' }} />
+            <Stack.Screen name="Service" component={ServiceScreen} options={{ title: '' }} />
+            <Stack.Screen
+              name="ServiceForm"
+              component={ServiceFormScreen}
               options={{ title: '' }}
             />
             <Stack.Screen name="Fuel" component={FuelScreen} options={{ title: '' }} />

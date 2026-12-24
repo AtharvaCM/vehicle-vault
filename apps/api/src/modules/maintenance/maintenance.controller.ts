@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import type { AuthUser } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { successResponse } from '../../common/utils/api-response.util';
 import { VehicleIdParamDto } from '../vehicles/dto/vehicle-id-param.dto';
@@ -76,15 +77,19 @@ export class MaintenanceController {
     @Param() params: MaintenanceRecordIdParamDto,
     @Body() body: UpdateMaintenanceRecordDto,
     @CurrentUser() user: AuthUser,
+    @ExpectedRevision() revision?: number,
   ) {
-    return this.maintenanceService.updateRecord(user.id, params.recordId, body);
+    return this.maintenanceService.updateRecord(user.id, params.recordId, body, revision);
   }
 
   @Delete('maintenance-records/:recordId')
   async deleteMaintenanceRecord(
     @Param() params: MaintenanceRecordIdParamDto,
     @CurrentUser() user: AuthUser,
+    @ExpectedRevision() revision?: number,
   ) {
-    return successResponse(await this.maintenanceService.deleteRecord(user.id, params.recordId));
+    return successResponse(
+      await this.maintenanceService.deleteRecord(user.id, params.recordId, revision),
+    );
   }
 }

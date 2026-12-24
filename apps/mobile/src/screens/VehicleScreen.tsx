@@ -14,8 +14,16 @@ import type { LocalFuelLog } from '../lib/db/fuelLogRow';
 import { remindersSummary } from '../lib/due';
 import { kilometres, money, quantity, quantityUnit, shortDate, vehicleName } from '../lib/format';
 import { papersSummary } from '../lib/papers';
+import { servicesSummary } from '../lib/services';
 import type { RootParams } from '../navigation/types';
-import { useFuelLogs, usePapers, useReminders, useSync, useVehicle } from '../state/account';
+import {
+  useFuelLogs,
+  usePapers,
+  useReminders,
+  useServices,
+  useSync,
+  useVehicle,
+} from '../state/account';
 import { recordStatus } from './recordStatus';
 
 export function VehicleScreen({
@@ -30,8 +38,9 @@ export function VehicleScreen({
   const { data: logs } = useFuelLogs(vehicleId);
   const { data: papers } = usePapers(vehicleId);
   const { data: reminders } = useReminders(vehicleId);
+  const { data: services } = useServices(vehicleId);
 
-  if (!papers || !reminders || !logs || vehicle === undefined) return null;
+  if (!papers || !reminders || !services || !logs || vehicle === undefined) return null;
   if (vehicle === null) {
     return (
       <View style={styles.header}>
@@ -45,6 +54,7 @@ export function VehicleScreen({
     Boolean(record.serverCopy || record.error);
   const paper = papers.find(isWaiting);
   const reminder = reminders.find(isWaiting);
+  const service = services.find(isWaiting);
   const isElectric = vehicle.fuelType === FuelType.Electric;
 
   return (
@@ -72,6 +82,11 @@ export function VehicleScreen({
                 reminder ? recordStatus(reminder) : null,
               ]}
               onPress={() => navigation.navigate('Reminders', { vehicleId })}
+            />
+            <ListRow
+              title="Service history"
+              lines={[servicesSummary(services), service ? recordStatus(service) : null]}
+              onPress={() => navigation.navigate('Services', { vehicleId })}
             />
           </View>
         }

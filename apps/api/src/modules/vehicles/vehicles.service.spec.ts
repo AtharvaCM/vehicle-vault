@@ -525,12 +525,13 @@ describe('VehiclesService', () => {
       complianceDocument: marked,
       vehicleLoan: marked,
       reminder: marked,
+      maintenanceRecord: marked,
     });
 
     const result = await service.deleteVehicle('user-1', 'vehicle-1');
 
     expect(accessService.assertOwner).toHaveBeenCalledWith('user-1', 'vehicle-1');
-    expect(marked.updateMany).toHaveBeenCalledTimes(7);
+    expect(marked.updateMany).toHaveBeenCalledTimes(8);
     expect(prisma.vehicle.update).toHaveBeenCalledWith({
       where: { id: 'vehicle-1' },
       data: { deletedAt: expect.any(Date) },

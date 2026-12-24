@@ -1,5 +1,5 @@
 // One account with two vehicles, one of which has been filled up before, and has a
-// policy with its PDF and a reminder that repeats.
+// policy with its PDF, a reminder that repeats and a service.
 const { API_URL, SEED_EMAIL: email, SEED_PASSWORD: password } = process.env;
 
 async function post(path, body, token) {
@@ -54,6 +54,23 @@ await post(
 await post(
   `/vehicles/${creta.id}/reminders`,
   { title: 'Engine oil change', type: 'service', dueOdometer: 12_500, repeatEveryKm: 10_000 },
+  accessToken,
+);
+
+await post(
+  `/vehicles/${creta.id}/maintenance-records`,
+  {
+    category: 'periodic_service',
+    serviceDate: '2026-06-10T00:00:00.000Z',
+    odometer: 9_800,
+    totalCost: 6450,
+    workshopName: 'Hyundai Motor Plaza',
+    invoiceNumber: 'HMP/2291',
+    lineItems: [
+      { kind: 'fluid', name: 'Engine oil', quantity: 3.5, unit: 'L', lineTotal: 2100 },
+      { kind: 'labor', name: 'Labour', lineTotal: 1800 },
+    ],
+  },
   accessToken,
 );
 

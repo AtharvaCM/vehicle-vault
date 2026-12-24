@@ -4,6 +4,7 @@ import type { SyncChanges, SyncRecordType, VehicleDocument } from '@vehicle-vaul
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { FuelLogsService } from '../fuel-logs/fuel-logs.service';
+import { MaintenanceService } from '../maintenance/maintenance.service';
 import { RemindersService } from '../reminders/reminders.service';
 import { VehicleDocumentsService } from '../vehicle-documents/vehicle-documents.service';
 import { VehicleAccessService } from '../vehicles/vehicle-access.service';
@@ -22,6 +23,7 @@ const SOURCES: Record<number, SyncRecordType> = {
   5: 'document', // registration, PUC and road tax
   6: 'attachment',
   7: 'reminder',
+  8: 'service_record',
 };
 
 type ChangeRow = { source: number; id: string; revision: number; deleted: boolean };
@@ -29,19 +31,21 @@ type ChangeRow = { source: number; id: string; revision: number; deleted: boolea
 /** What the service returns: dates in a document are still Date until it is serialised. */
 type SyncPage = Omit<
   SyncChanges,
-  'vehicles' | 'fuelLogs' | 'reminders' | 'documents' | 'attachments'
+  'vehicles' | 'fuelLogs' | 'reminders' | 'serviceRecords' | 'documents' | 'attachments'
 > & {
   vehicles: Awaited<ReturnType<VehiclesService['getVehiclesByIds']>>;
   fuelLogs: Awaited<ReturnType<FuelLogsService['getFuelLogsByIds']>>;
   reminders: Awaited<ReturnType<RemindersService['getRemindersByIds']>>;
+  serviceRecords: Awaited<ReturnType<MaintenanceService['getRecordsByIds']>>;
   documents: VehicleDocument[];
   attachments: Awaited<ReturnType<AttachmentsService['getAttachmentsByIds']>>;
 };
 
 /**
  * The feed an offline client keeps its copy fresh from: vehicles, fuel logs,
- * reminders, vehicle documents and those documents' files, for every vehicle the
- * user can open. Loans and service records are not in it yet.
+ * reminders, service records, vehicle documents and those documents' files, for
+ * every vehicle the user can open. Loans and the files of service records are not
+ * in it yet.
  */
 @Injectable()
 export class SyncService {
@@ -51,6 +55,7 @@ export class SyncService {
     private readonly vehicles: VehiclesService,
     private readonly fuelLogs: FuelLogsService,
     private readonly reminders: RemindersService,
+    private readonly serviceRecords: MaintenanceService,
     private readonly documents: VehicleDocumentsService,
     private readonly attachments: AttachmentsService,
   ) {}
@@ -76,19 +81,22 @@ export class SyncService {
     const live = (type: SyncRecordType) =>
       page.filter((row) => !row.deleted && SOURCES[row.source] === type).map((row) => row.id);
 
-    const [vehicleIds, vehicles, fuelLogs, reminders, documents, attachments] = await Promise.all([
-      this.access.listAccessibleVehicleIds(userId),
-      this.vehicles.getVehiclesByIds(userId, live('vehicle')),
-      this.fuelLogs.getFuelLogsByIds(live('fuel_log')),
-      this.reminders.getRemindersByIds(live('reminder')),
-      this.documents.getDocumentsByIds(live('document')),
-      this.attachments.getAttachmentsByIds(live('attachment')),
-    ]);
+    const [vehicleIds, vehicles, fuelLogs, reminders, serviceRecords, documents, attachments] =
+      await Promise.all([
+        this.access.listAccessibleVehicleIds(userId),
+        this.vehicles.getVehiclesByIds(userId, live('vehicle')),
+        this.fuelLogs.getFuelLogsByIds(live('fuel_log')),
+        this.reminders.getRemindersByIds(live('reminder')),
+        this.serviceRecords.getRecordsByIds(live('service_record')),
+        this.documents.getDocumentsByIds(live('document')),
+        this.attachments.getAttachmentsByIds(live('attachment')),
+      ]);
 
     return {
       vehicles,
       fuelLogs,
       reminders,
+      serviceRecords,
       documents,
       attachments,
       deleted: page
@@ -149,6 +157,10 @@ export class SyncService {
         UNION ALL
         SELECT 7, r."id", GREATEST(r."revision", o."revision"), r."deletedAt" IS NOT NULL
         FROM "Reminder" r JOIN "open" o ON o."vehicleId" = r."vehicleId"
+
+        UNION ALL
+        SELECT 8, s."id", GREATEST(s."revision", o."revision"), s."deletedAt" IS NOT NULL
+        FROM "MaintenanceRecord" s JOIN "open" o ON o."vehicleId" = s."vehicleId"
       )
       SELECT "source", "id", "revision", "deleted"
       FROM "changed"

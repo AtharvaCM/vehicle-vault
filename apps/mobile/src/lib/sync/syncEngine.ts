@@ -1,5 +1,6 @@
 import {
   FuelLogSchema,
+  MaintenanceRecordSchema,
   ReminderSchema,
   SyncChangesSchema,
   VehicleDocumentSchema,
@@ -18,12 +19,13 @@ import {
   reminderFromApi,
   reminderUpdate,
 } from '../db/reminderRow';
+import { serviceBody, type ServiceEntry, serviceFromApi } from '../db/serviceRow';
 import type { PendingChange, ServerRecord, SyncColumns, SyncedTable } from '../db/syncedTable';
 
 export type SyncOutcome = 'done' | 'offline' | 'signed-out' | 'failed';
 
 /**
- * Reminders, papers and files are read one by one, and deletions of anything are
+ * Reminders, services, papers and files are read one by one, and deletions of anything are
  * let in, so a new kind of paper or record cannot stop an old app from syncing.
  */
 const PageSchema = SyncChangesSchema.pick({
@@ -34,6 +36,7 @@ const PageSchema = SyncChangesSchema.pick({
   hasMore: true,
 }).extend({
   reminders: z.array(z.unknown()),
+  serviceRecords: z.array(z.unknown()),
   documents: z.array(z.unknown()),
   attachments: z.array(z.unknown()),
   deleted: z.array(z.object({ type: z.string(), id: z.string() })),
@@ -68,6 +71,16 @@ const reminderRoute: Route<ReminderEntry> = {
   path: ({ id }) => `/reminders/${id}`,
   updateBody: reminderUpdate,
   read: (answer) => reminderFromApi(ReminderSchema.parse(answer)),
+};
+
+const serviceRoute: Route<ServiceEntry> = {
+  create: ({ vehicleId, entry }) => ({
+    path: `/vehicles/${vehicleId}/maintenance-records`,
+    body: serviceBody(entry),
+  }),
+  path: ({ id }) => `/maintenance-records/${id}`,
+  updateBody: serviceBody,
+  read: (answer) => serviceFromApi(MaintenanceRecordSchema.parse(answer)),
 };
 
 const documentsOf = (vehicleId: string) => `/vehicles/${vehicleId}/documents`;
@@ -124,6 +137,7 @@ export class SyncEngine {
         await this.push(this.store.papers, paperRoute);
         // After papers, so that a renewal added with its paper finds it there.
         await this.push(this.store.reminders, reminderRoute);
+        await this.push(this.store.services, serviceRoute);
         await this.pushFiles();
         await this.pull();
         await this.store.markSynced(new Date().toISOString());
@@ -166,7 +180,7 @@ export class SyncEngine {
       await table.markSent(id);
       const { path, body } = route.create(change);
       const saved = route.read(
-        await this.client.call(path, { method: 'POST', body: { id, ...withoutBlanks(body) } }),
+        await this.call(path, { method: 'POST', body: { id, ...withoutBlanks(body) } }),
       );
       const isWhole = await table.confirmSaved(change, saved);
       revision = saved.revision;
@@ -175,12 +189,12 @@ export class SyncEngine {
 
     if (isDeleted) {
       // No version: deleting wins over whatever changed there meanwhile.
-      await this.client.call((route.deletePath ?? route.path)(change), { method: 'DELETE' });
+      await this.call((route.deletePath ?? route.path)(change), { method: 'DELETE' });
       await table.confirmGone(id);
       return;
     }
 
-    const answer = await this.client.call(route.path(change), {
+    const answer = await this.call(route.path(change), {
       method: 'PATCH',
       body: route.updateBody(change.entry),
       ifMatch: revision,
@@ -232,14 +246,14 @@ export class SyncEngine {
   private async sendFile(file: PendingFile) {
     const { files } = this.store;
     if (file.isDeleted) {
-      await this.client.call(`/attachments/${file.id}`, { method: 'DELETE' });
+      await this.call(`/attachments/${file.id}`, { method: 'DELETE' });
       return files.confirmGone(file.id);
     }
     if (!file.uri) {
       return files.markRefused(file.id, 'The file is no longer on this phone. Add it again.');
     }
     await files.markSent(file.id);
-    await this.client.call(`/vehicle-documents/${file.kind}/${file.paperId}/attachments`, {
+    await this.call(`/vehicle-documents/${file.kind}/${file.paperId}/attachments`, {
       method: 'POST',
       file: { uri: file.uri, name: file.name, type: file.mimeType },
       fields: { ids: file.id },
@@ -261,6 +275,10 @@ export class SyncEngine {
     }
   }
 
+  private async call(...args: Parameters<Client['call']>) {
+    return withoutBlankText(await this.client.call(...args));
+  }
+
   private async pull() {
     let hasMore = true;
     let hasRestarted = false;
@@ -269,7 +287,7 @@ export class SyncEngine {
       let answer: unknown;
       try {
         const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-        answer = await this.client.call(`/sync/changes${query}`);
+        answer = await this.call(`/sync/changes${query}`);
       } catch (error) {
         const isBadCursor =
           error instanceof ApiError && (error.status === 410 || error.status === 400);
@@ -287,11 +305,13 @@ export class SyncEngine {
         })),
         fuelLogs: page.fuelLogs.map(fromApi),
         reminders: known(ReminderSchema, page.reminders).map(reminderFromApi),
+        services: known(MaintenanceRecordSchema, page.serviceRecords).map(serviceFromApi),
         papers: known(VehicleDocumentSchema, page.documents).map(paperFromApi),
         files: known(FileSchema, page.attachments).flatMap(fileFromApi),
         deleted: {
           fuelLogs: deletedIds(page, 'fuel_log'),
           reminders: deletedIds(page, 'reminder'),
+          services: deletedIds(page, 'service_record'),
           papers: deletedIds(page, 'document'),
           files: deletedIds(page, 'attachment'),
         },
@@ -323,6 +343,20 @@ function fileFromApi(file: z.infer<typeof FileSchema>): ServerFile[] {
 /** Nulls and all, so that a note cleared here is cleared there; only full tank cannot be null. */
 function fuelLogUpdate({ isFullTank, ...entry }: FuelEntry) {
   return isFullTank === null ? entry : { ...entry, isFullTank };
+}
+
+/**
+ * The API still holds "" where a form once stored an empty field, which the shared
+ * schemas refuse. Left in, one such note would keep the whole garage from arriving.
+ */
+function withoutBlankText(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutBlankText);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, field]) => typeof field !== 'string' || field.trim() !== '')
+      .map(([key, field]) => [key, withoutBlankText(field)]),
+  );
 }
 
 function withoutBlanks(entry: object) {
