@@ -6,6 +6,9 @@ module.exports = {
   preset: 'jest-expo/android',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   testMatch: ['<rootDir>/src/**/*.test.ts?(x)'],
+  // The first test of a file also transforms React Native, which takes longer than
+  // the default 5 s on a cold cache with the other suites running beside it.
+  testTimeout: 20_000,
   // The source, not dist: the API's pretest rebuilds dist while these tests run
   // under the root `pnpm test`, and a half-written file fails at random.
   moduleNameMapper: {
