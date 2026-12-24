@@ -1,3 +1,16 @@
+# [1.125.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.124.0...v1.125.0) (2026-12-24)
+
+
+### Bug Fixes
+
+* **mobile:** sync records whose optional text is blank ([92575f8](https://github.com/AtharvaCM/vehicle-vault/commit/92575f8f8e9bab86cd0ac89a215ac7ef522b9acb))
+
+
+### Features
+
+* **api:** sync service records to the phone ([bfcbdf0](https://github.com/AtharvaCM/vehicle-vault/commit/bfcbdf02fa12373f9349a6386a06022cc1f5cfe0))
+* **mobile:** service history, offline ([82b8008](https://github.com/AtharvaCM/vehicle-vault/commit/82b8008cb0a43b342653bb9ec224d31af6131bce))
+
 # [1.124.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.123.7...v1.124.0) (2026-12-24)
 
 
