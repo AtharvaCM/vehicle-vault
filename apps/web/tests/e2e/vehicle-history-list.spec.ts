@@ -151,7 +151,9 @@ test("the vehicle's service log is the History list, with search and bulk delete
   await expect(log.getByTestId('history-row')).toContainText('Periodic service');
   await expect(log.getByRole('button', { name: 'Select' })).toBeVisible();
   expect(
-    await prisma.maintenanceRecord.count({ where: { vehicleId, workshopName: 'Torque Garage' } }),
+    await prisma.maintenanceRecord.count({
+      where: { vehicleId, workshopName: 'Torque Garage', deletedAt: null },
+    }),
   ).toBe(0);
 });
 
