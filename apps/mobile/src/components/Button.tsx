@@ -27,6 +27,8 @@ export function Button({ children, onPress, kind = 'primary', busy, icon, style 
   return (
     <Pressable
       accessibilityRole="button"
+      // Without one, Android goes on calling the button "busy" after it no longer is.
+      accessibilityLabel={children}
       accessibilityState={{ busy, disabled: busy }}
       disabled={busy}
       onPress={onPress}

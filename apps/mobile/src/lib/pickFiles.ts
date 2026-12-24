@@ -56,7 +56,8 @@ export async function choosePdf(): Promise<NewFile[]> {
 async function photos({ assets }: ImagePicker.ImagePickerResult, name: string) {
   const files: NewFile[] = [];
   for (const asset of assets ?? []) {
-    files.push(await asJpeg(asset, named(asset.fileName ?? name, 'jpg')));
+    // Not by the photo's own name: Android's picker gives only a number, "19.jpg".
+    files.push(await asJpeg(asset, name));
   }
   return files;
 }

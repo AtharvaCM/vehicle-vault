@@ -63,10 +63,31 @@ export async function request(
   throw new ApiError(status, typeof message === 'string' ? message : 'The server refused that.');
 }
 
+type Part = { fieldName: string; headers: Record<string, string> };
+type NativeForm = FormData & { getParts: () => Part[] };
+
 function formOf(file: UploadFile, fields: Record<string, string>) {
-  const form = new FormData();
+  const form = new FormData() as NativeForm;
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
   // React Native reads the file from its URI; the web's types know only blobs.
   form.append('files', file as unknown as Blob);
+
+  // It also sends "my policy.pdf" as "my%20policy.pdf" with nothing to say that is
+  // an encoding, so the API stores it that way. `filename*` is the form that says so.
+  const getParts = form.getParts.bind(form);
+  const disposition = `form-data; name="files"; filename*=UTF-8''${encodeName(file.name)}`;
+  form.getParts = () =>
+    getParts().map((part) =>
+      part.fieldName === 'files'
+        ? { ...part, headers: { ...part.headers, 'content-disposition': disposition } }
+        : part,
+    );
   return form;
 }
+
+/** Quotes and brackets too, which `encodeURIComponent` leaves and the header may not hold. */
+const encodeName = (name: string) =>
+  encodeURIComponent(name).replace(
+    /['()*]/g,
+    (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`,
+  );

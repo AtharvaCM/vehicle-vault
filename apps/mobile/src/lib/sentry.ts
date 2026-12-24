@@ -21,6 +21,8 @@ export function initSentry() {
 
 /** Reports a handled error under a short label. Never pass what the user typed. */
 export function reportError(label: string, error: unknown) {
+  // Not console.warn, whose banner would cover the screen a Maestro flow is reading.
+  if (__DEV__) console.log(`[${label}]`, error);
   if (!sentryDsn) return;
   Sentry.captureException(error instanceof Error ? error : new Error(`${label}: unknown`), {
     tags: { source: label },
