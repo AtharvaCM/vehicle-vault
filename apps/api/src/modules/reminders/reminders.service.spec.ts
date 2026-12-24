@@ -8,7 +8,6 @@ describe('RemindersService', () => {
   const productEvents = { record: vi.fn(), recordFirst: vi.fn() };
   type ReminderDelegateMock = {
     create: ReturnType<typeof vi.fn>;
-    delete: ReturnType<typeof vi.fn>;
     findFirst: ReturnType<typeof vi.fn>;
     findMany: ReturnType<typeof vi.fn>;
     findUnique: ReturnType<typeof vi.fn>;
@@ -19,6 +18,8 @@ describe('RemindersService', () => {
     $transaction: ReturnType<typeof vi.fn>;
     reminder: ReminderDelegateMock;
     fuelLog: { findMany: ReturnType<typeof vi.fn> };
+    /** Reads past the soft-delete filter. */
+    withDeleted: { reminder: { findUnique: ReturnType<typeof vi.fn> } };
   };
 
   const createdAt = new Date('2026-03-20T00:00:00.000Z');
@@ -27,7 +28,6 @@ describe('RemindersService', () => {
     $transaction: vi.fn(),
     reminder: {
       create: vi.fn(),
-      delete: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
       // Renewal linking reads the reminder back; null means nothing to link.
@@ -35,6 +35,7 @@ describe('RemindersService', () => {
       update: vi.fn(),
     },
     fuelLog: { findMany: vi.fn().mockResolvedValue([]) },
+    withDeleted: { reminder: { findUnique: vi.fn() } },
   };
 
   const vehiclesService = {
@@ -384,6 +385,108 @@ describe('RemindersService', () => {
       ];
       expect(data.repeatEveryMonths).toBeNull();
       expect(data.repeatEveryKm).toBeUndefined();
+    });
+  });
+
+  describe('from a phone that was offline', () => {
+    const stored = {
+      id: 'reminder-5',
+      vehicleId: 'vehicle-1',
+      title: 'Coolant',
+      type: ReminderType.Service,
+      dueDate: new Date('2026-06-01T00:00:00.000Z'),
+      dueOdometer: null,
+      status: ReminderStatus.Upcoming,
+      completedAt: null,
+      notes: null,
+      catalogSlug: null,
+      repeatEveryMonths: 12,
+      repeatEveryKm: null,
+      createdAt,
+      updatedAt: createdAt,
+      deletedAt: null,
+      revision: 7,
+      vehicle: { odometer: 12000 },
+    };
+    const id = '5b0b7b1e-7d0b-4a52-9f5e-6b8f0d9c1a11';
+    const input = { id, title: 'Coolant', type: ReminderType.Service, dueOdometer: 15000 };
+
+    beforeEach(() => {
+      prisma.reminder.findFirst = vi.fn().mockResolvedValue(stored);
+      prisma.reminder.update = vi.fn().mockResolvedValue(stored);
+      prisma.reminder.create = vi.fn().mockResolvedValue({ ...stored, id });
+      notificationsService.markReadForReminder.mockClear();
+      serviceScheduleService.buildNextOccurrence.mockReset().mockResolvedValue(null);
+    });
+
+    it('creates under the id it made, and only once', async () => {
+      prisma.withDeleted.reminder.findUnique.mockResolvedValue(null);
+      await service.createReminder('user-1', 'vehicle-1', input);
+      expect(prisma.reminder.create.mock.calls[0]?.[0].data.id).toBe(id);
+
+      prisma.withDeleted.reminder.findUnique.mockResolvedValue({ ...stored, id });
+      await service.createReminder('user-1', 'vehicle-1', input);
+      expect(prisma.reminder.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('edits and completes in one write, counting the next from the day it was done', async () => {
+      const completedAt = '2026-03-10T06:00:00.000Z';
+      serviceScheduleService.buildNextOccurrence.mockResolvedValue({ title: 'Next' });
+
+      await service.updateReminder('user-1', stored.id, { title: 'Flush', completedAt }, 7);
+
+      expect(prisma.reminder.update).toHaveBeenCalledTimes(1);
+      expect(prisma.reminder.update).toHaveBeenCalledWith({
+        where: { id: stored.id, revision: 7 },
+        data: expect.objectContaining({
+          title: 'Flush',
+          status: ReminderStatus.Completed,
+          completedAt: new Date(completedAt),
+        }),
+      });
+      expect(serviceScheduleService.buildNextOccurrence).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({ title: 'Flush', repeatEveryMonths: 12 }),
+        expect.any(Date),
+        { odometer: 12000, at: new Date(completedAt) },
+      );
+      expect(prisma.reminder.create).toHaveBeenCalledWith({ data: { title: 'Next' } });
+      expect(notificationsService.markReadForReminder).toHaveBeenCalledWith('user-1', stored.id);
+    });
+
+    it('leaves a reminder that is already done as it was done', async () => {
+      const completedAt = new Date('2026-03-01T00:00:00.000Z');
+      prisma.reminder.findFirst.mockResolvedValue({ ...stored, completedAt });
+      await service.updateReminder('user-1', stored.id, {
+        completedAt: '2026-03-10T00:00:00.000Z',
+      });
+      expect(prisma.reminder.update.mock.calls[0]?.[0].data).not.toHaveProperty('completedAt');
+      expect(serviceScheduleService.buildNextOccurrence).not.toHaveBeenCalled();
+    });
+
+    it('clears the date when there is an odometer to go by, and refuses to be left with neither', async () => {
+      await expect(
+        service.updateReminder('user-1', stored.id, { dueDate: null }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      await service.updateReminder('user-1', stored.id, { dueDate: null, dueOdometer: 15000 });
+      expect(prisma.reminder.update.mock.calls[0]?.[0].data).toMatchObject({
+        dueDate: null,
+        dueOdometer: 15000,
+      });
+    });
+
+    it('marks a deleted reminder, and lets go of its paper and service record', async () => {
+      await service.deleteReminder('user-1', stored.id);
+      expect(prisma.reminder.update).toHaveBeenCalledWith({
+        where: { id: stored.id },
+        data: {
+          deletedAt: expect.any(Date),
+          insurancePolicyId: null,
+          complianceDocumentId: null,
+          sourceMaintenanceRecordId: null,
+        },
+      });
     });
   });
 

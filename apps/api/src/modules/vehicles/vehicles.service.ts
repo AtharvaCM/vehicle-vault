@@ -407,6 +407,7 @@ export class VehiclesService {
         await tx.warranty.updateMany({ where: { vehicleId }, data: { deletedAt } });
         await tx.complianceDocument.updateMany({ where: { vehicleId }, data: { deletedAt } });
         await tx.vehicleLoan.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.reminder.updateMany({ where: { vehicleId }, data: { deletedAt } });
         await tx.vehicle.update({
           where: atRevision(vehicleId, expectedRevision),
           data: { deletedAt },

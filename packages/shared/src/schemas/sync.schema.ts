@@ -4,11 +4,18 @@ import { VehicleRole } from '../enums';
 import { VehicleDocumentSchema } from '../types/vehicle-document';
 import { AttachmentSchema } from './attachment.schema';
 import { FuelLogSchema } from './fuel-log.schema';
+import { ReminderSchema } from './reminder.schema';
 import { VehicleSchema } from './vehicle.schema';
 
 const revision = z.number().int().nonnegative();
 
-export const SyncRecordTypeSchema = z.enum(['vehicle', 'fuel_log', 'document', 'attachment']);
+export const SyncRecordTypeSchema = z.enum([
+  'vehicle',
+  'fuel_log',
+  'document',
+  'attachment',
+  'reminder',
+]);
 
 /** A record that is gone, for a client that may still hold it. */
 export const SyncTombstoneSchema = z.object({
@@ -24,6 +31,7 @@ export const SyncTombstoneSchema = z.object({
 export const SyncChangesSchema = z.object({
   vehicles: z.array(VehicleSchema.extend({ revision, currentUserRole: z.nativeEnum(VehicleRole) })),
   fuelLogs: z.array(FuelLogSchema.extend({ revision })),
+  reminders: z.array(ReminderSchema.extend({ revision })),
   documents: z.array(VehicleDocumentSchema.extend({ revision })),
   attachments: z.array(AttachmentSchema.extend({ revision })),
   deleted: z.array(SyncTombstoneSchema),

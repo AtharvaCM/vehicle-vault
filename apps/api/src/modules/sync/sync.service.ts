@@ -4,6 +4,7 @@ import type { SyncChanges, SyncRecordType, VehicleDocument } from '@vehicle-vaul
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { FuelLogsService } from '../fuel-logs/fuel-logs.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { VehicleDocumentsService } from '../vehicle-documents/vehicle-documents.service';
 import { VehicleAccessService } from '../vehicles/vehicle-access.service';
 import { VehiclesService } from '../vehicles/vehicles.service';
@@ -20,22 +21,27 @@ const SOURCES: Record<number, SyncRecordType> = {
   4: 'document', // warranties
   5: 'document', // registration, PUC and road tax
   6: 'attachment',
+  7: 'reminder',
 };
 
 type ChangeRow = { source: number; id: string; revision: number; deleted: boolean };
 
 /** What the service returns: dates in a document are still Date until it is serialised. */
-type SyncPage = Omit<SyncChanges, 'vehicles' | 'fuelLogs' | 'documents' | 'attachments'> & {
+type SyncPage = Omit<
+  SyncChanges,
+  'vehicles' | 'fuelLogs' | 'reminders' | 'documents' | 'attachments'
+> & {
   vehicles: Awaited<ReturnType<VehiclesService['getVehiclesByIds']>>;
   fuelLogs: Awaited<ReturnType<FuelLogsService['getFuelLogsByIds']>>;
+  reminders: Awaited<ReturnType<RemindersService['getRemindersByIds']>>;
   documents: VehicleDocument[];
   attachments: Awaited<ReturnType<AttachmentsService['getAttachmentsByIds']>>;
 };
 
 /**
  * The feed an offline client keeps its copy fresh from: vehicles, fuel logs,
- * vehicle documents and those documents' files, for every vehicle the user can
- * open. Loans and service records are not in it yet.
+ * reminders, vehicle documents and those documents' files, for every vehicle the
+ * user can open. Loans and service records are not in it yet.
  */
 @Injectable()
 export class SyncService {
@@ -44,6 +50,7 @@ export class SyncService {
     private readonly access: VehicleAccessService,
     private readonly vehicles: VehiclesService,
     private readonly fuelLogs: FuelLogsService,
+    private readonly reminders: RemindersService,
     private readonly documents: VehicleDocumentsService,
     private readonly attachments: AttachmentsService,
   ) {}
@@ -69,10 +76,11 @@ export class SyncService {
     const live = (type: SyncRecordType) =>
       page.filter((row) => !row.deleted && SOURCES[row.source] === type).map((row) => row.id);
 
-    const [vehicleIds, vehicles, fuelLogs, documents, attachments] = await Promise.all([
+    const [vehicleIds, vehicles, fuelLogs, reminders, documents, attachments] = await Promise.all([
       this.access.listAccessibleVehicleIds(userId),
       this.vehicles.getVehiclesByIds(userId, live('vehicle')),
       this.fuelLogs.getFuelLogsByIds(live('fuel_log')),
+      this.reminders.getRemindersByIds(live('reminder')),
       this.documents.getDocumentsByIds(live('document')),
       this.attachments.getAttachmentsByIds(live('attachment')),
     ]);
@@ -80,6 +88,7 @@ export class SyncService {
     return {
       vehicles,
       fuelLogs,
+      reminders,
       documents,
       attachments,
       deleted: page
@@ -137,6 +146,9 @@ export class SyncService {
           OR (p."source" = 4 AND a."warrantyId" = p."id")
           OR (p."source" = 5 AND a."complianceDocumentId" = p."id")
         JOIN "open" o ON o."vehicleId" = p."vehicleId"
+        UNION ALL
+        SELECT 7, r."id", GREATEST(r."revision", o."revision"), r."deletedAt" IS NOT NULL
+        FROM "Reminder" r JOIN "open" o ON o."vehicleId" = r."vehicleId"
       )
       SELECT "source", "id", "revision", "deleted"
       FROM "changed"

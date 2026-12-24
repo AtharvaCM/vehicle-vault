@@ -11,6 +11,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -19,6 +20,11 @@ import {
 } from 'class-validator';
 
 export class CreateReminderDto {
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(120)

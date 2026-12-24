@@ -28,20 +28,21 @@ export class UpdateReminderDto {
   @IsEnum(ReminderType)
   type?: ReminderType;
 
+  /** Null takes the date away; the reminder must keep a date or an odometer. */
   @IsOptional()
   @IsDateString()
-  dueDate?: string;
+  dueDate?: string | null;
 
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 0 })
   @Min(0)
-  dueOdometer?: number;
+  dueOdometer?: number | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  notes?: string;
+  notes?: string | null;
 
   /** Null stops it repeating on that dimension. */
   @IsOptional()
@@ -55,4 +56,9 @@ export class UpdateReminderDto {
   @Min(1)
   @Max(REMINDER_REPEAT_MAX_KM)
   repeatEveryKm?: number | null;
+
+  /** Marks it done, as of when it was: a phone may say so days later. */
+  @IsOptional()
+  @IsDateString()
+  completedAt?: string;
 }

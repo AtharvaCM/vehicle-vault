@@ -4,13 +4,15 @@
 
 The Android app saves fuel logs with no signal and sends them later. That needs four things the API did not have: creates that are safe to repeat, a way to say "this was deleted", a way to ask "what changed since", and a way to notice that two devices edited one record.
 
-**Client ids.** Creating a vehicle, fuel log, vehicle document or loan takes an optional `id` (UUID), and an upload takes `ids`, one per file. Sending a create again answers with the stored record (`createOnce`). An id held by another parent is a 409, a deleted one a 410. What is stored wins: a retry's fields are not applied.
+**Client ids.** Creating a vehicle, fuel log, reminder, vehicle document or loan takes an optional `id` (UUID), and an upload takes `ids`, one per file. Sending a create again answers with the stored record (`createOnce`). An id held by another parent is a 409, a deleted one a 410. What is stored wins: a retry's fields are not applied.
 
 **One revision number.** Every synced table has `revision`, stamped by a database trigger from one sequence on every write. It is both the version `If-Match` checks (412 when stale) and the position in the sync feed. `If-Match` is optional, so the web keeps last-write-wins.
 
-**Soft deletes.** Vehicle, FuelLog, InsurancePolicy, Warranty, ComplianceDocument, VehicleLoan and Attachment get `deletedAt`. `common/prisma/soft-delete.ts` wraps the Prisma client so no ordinary query sees a deleted row, or anything under a deleted vehicle. `prisma.withDeleted` is the way past it. Deleting an account still really deletes everything.
+**Soft deletes.** Vehicle, FuelLog, Reminder, InsurancePolicy, Warranty, ComplianceDocument, VehicleLoan and Attachment get `deletedAt`. `common/prisma/soft-delete.ts` wraps the Prisma client so no ordinary query sees a deleted row, or anything under a deleted vehicle. `prisma.withDeleted` is the way past it. Deleting an account still really deletes everything.
 
-**The feed.** `GET /sync/changes?cursor=&limit=` returns vehicles, fuel logs, vehicle documents and their files, tombstones, and `vehicleIds`: every vehicle the user can open now. A client drops any vehicle not in that list, which is how it learns that sharing ended. A row counts as changed when it was written or when the user's membership began, so a newly shared vehicle arrives whole.
+**The feed.** `GET /sync/changes?cursor=&limit=` returns vehicles, fuel logs, reminders, vehicle documents and their files, tombstones, and `vehicleIds`: every vehicle the user can open now. A client drops any vehicle not in that list, which is how it learns that sharing ended. A row counts as changed when it was written or when the user's membership began, so a newly shared vehicle arrives whole.
+
+**Completing offline.** `PATCH /reminders/:id` takes `completedAt`, so an edit and a completion made with no signal go out as one versioned write. The next occurrence of a repeating reminder is made by the server only, counted from the day it was done; two devices completing the same reminder therefore make one successor, since the second gets a 412.
 
 ## Why the advisory lock
 
