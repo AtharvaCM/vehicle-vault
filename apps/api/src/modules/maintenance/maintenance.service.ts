@@ -16,6 +16,8 @@ import {
 import type { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { SupabaseStorageService } from '../../common/storage/supabase-storage.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { createOnce } from '../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../common/sync/expected-revision';
 import { roundMoney } from '../../common/transforms/round-money.transform';
 import { AuditService } from '../audit/audit.service';
 import { ProductEventsService } from '../product-events/product-events.service';
@@ -134,6 +136,16 @@ export class MaintenanceService {
     };
   }
 
+  /** For the sync feed, which has already checked that the user may open them. */
+  async getRecordsByIds(ids: string[]) {
+    if (ids.length === 0) return [];
+    const records = await this.prisma.maintenanceRecord.findMany({
+      where: { id: { in: ids } },
+      include: maintenanceRecordInclude,
+    });
+    return records.map((record) => this.toMaintenanceRecord(record));
+  }
+
   async getRecordById(userId: string, recordId: string) {
     return this.toMaintenanceRecord(await this.getOwnedMaintenanceRecord(userId, recordId));
   }
@@ -146,6 +158,22 @@ export class MaintenanceService {
       ...payload,
       vehicleId,
     });
+    const record = await createOnce({
+      id: input.id,
+      find: async (id) => {
+        const row = await this.prisma.withDeleted.maintenanceRecord.findUnique({
+          where: { id },
+          include: maintenanceRecordInclude,
+        });
+        return row && { row, deletedAt: row.deletedAt, isSameRecord: row.vehicleId === vehicleId };
+      },
+      create: () => this.insertRecord(userId, input),
+    });
+    return this.toMaintenanceRecord(record);
+  }
+
+  private async insertRecord(userId: string, input: CreateMaintenanceRecordInput) {
+    const { vehicleId } = input;
     await this.enrichLineItemsFromCatalog(input.lineItems);
     // Saving a confirmed record from a reminder's "Log the service now" completes that reminder.
     const handoff =
@@ -158,7 +186,7 @@ export class MaintenanceService {
         : null;
     const record = await this.prisma.$transaction(async (tx) => {
       const created = await tx.maintenanceRecord.create({
-        data: this.toCreateMaintenanceData(input),
+        data: { ...(input.id ? { id: input.id } : {}), ...this.toCreateMaintenanceData(input) },
         include: maintenanceRecordInclude,
       });
       await this.auditService.track(tx, {
@@ -188,7 +216,7 @@ export class MaintenanceService {
     }
 
     await this.recordPartObservations(record.lineItems);
-    return this.toMaintenanceRecord(record);
+    return record;
   }
 
   async createDraftForVehicle(userId: string, vehicleId: string) {
@@ -295,7 +323,12 @@ export class MaintenanceService {
     };
   }
 
-  async updateRecord(userId: string, recordId: string, payload: UpdateMaintenanceRecordDto) {
+  async updateRecord(
+    userId: string,
+    recordId: string,
+    payload: UpdateMaintenanceRecordDto,
+    expectedRevision?: number,
+  ) {
     const before = await this.getOwnedMaintenanceRecord(userId, recordId);
     await this.access.assertEditor(userId, before.vehicleId);
     const input = this.validateUpdateMaintenanceInput(payload);
@@ -313,39 +346,41 @@ export class MaintenanceService {
             },
           )
         : null;
-    const record = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.maintenanceRecord.update({
-        where: { id: recordId },
-        data: this.toUpdateMaintenanceData(input),
-        include: maintenanceRecordInclude,
-      });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.maintenance.updated,
-        resourceType: AuditResourceType.maintenance_record,
-        resourceId: recordId,
-        before: before as unknown as Record<string, unknown>,
-        after: updated as unknown as Record<string, unknown>,
-      });
-      // Confirming a draft is the moment it becomes a logged service.
-      if (
-        updated.status === MaintenanceRecordStatus.Confirmed &&
-        before.status !== MaintenanceRecordStatus.Confirmed
-      ) {
-        await this.productEvents.recordFirst(tx, {
-          name: 'first_maintenance_logged',
-          userId,
-          vehicleId: updated.vehicleId,
+    const record = await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        const updated = await tx.maintenanceRecord.update({
+          where: atRevision(recordId, expectedRevision),
+          data: this.toUpdateMaintenanceData(input),
+          include: maintenanceRecordInclude,
         });
-      }
-      // Confirming, or editing a confirmed record, refreshes its next-due reminder.
-      await syncNextDueReminder(tx, this.auditService, userId, updated);
-      if (handoff) {
-        await this.reminders.completeByRecord(tx, userId, handoff, updated);
-      }
-      return updated;
-    });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.maintenance.updated,
+          resourceType: AuditResourceType.maintenance_record,
+          resourceId: recordId,
+          before: before as unknown as Record<string, unknown>,
+          after: updated as unknown as Record<string, unknown>,
+        });
+        // Confirming a draft is the moment it becomes a logged service.
+        if (
+          updated.status === MaintenanceRecordStatus.Confirmed &&
+          before.status !== MaintenanceRecordStatus.Confirmed
+        ) {
+          await this.productEvents.recordFirst(tx, {
+            name: 'first_maintenance_logged',
+            userId,
+            vehicleId: updated.vehicleId,
+          });
+        }
+        // Confirming, or editing a confirmed record, refreshes its next-due reminder.
+        await syncNextDueReminder(tx, this.auditService, userId, updated);
+        if (handoff) {
+          await this.reminders.completeByRecord(tx, userId, handoff, updated);
+        }
+        return updated;
+      }),
+    );
     if (handoff) {
       await this.reminders.clearAlertsFor(userId, handoff.before.id);
     }
@@ -354,7 +389,7 @@ export class MaintenanceService {
     return this.toMaintenanceRecord(record);
   }
 
-  async deleteRecord(userId: string, recordId: string) {
+  async deleteRecord(userId: string, recordId: string, expectedRevision?: number) {
     const record = await this.prisma.maintenanceRecord.findFirst({
       where: {
         id: recordId,
@@ -376,17 +411,37 @@ export class MaintenanceService {
 
     await this.access.assertEditor(userId, record.vehicleId);
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.maintenanceRecord.delete({ where: { id: recordId } });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.maintenance.deleted,
-        resourceType: AuditResourceType.maintenance_record,
-        resourceId: recordId,
-        before: record as unknown as Record<string, unknown>,
-      });
-    });
+    const deletedAt = new Date();
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        // The files first: they are found through a record that is still live.
+        await tx.attachment.updateMany({
+          where: { maintenanceRecordId: recordId },
+          data: { deletedAt },
+        });
+        // Both outlive it, and each link is unique: a deleted record must not hold one.
+        await tx.reminder.updateMany({
+          where: { sourceMaintenanceRecordId: recordId },
+          data: { sourceMaintenanceRecordId: null },
+        });
+        await tx.claim.updateMany({
+          where: { maintenanceRecordId: recordId },
+          data: { maintenanceRecordId: null },
+        });
+        await tx.maintenanceRecord.update({
+          where: atRevision(recordId, expectedRevision),
+          data: { deletedAt },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.maintenance.deleted,
+          resourceType: AuditResourceType.maintenance_record,
+          resourceId: recordId,
+          before: record as unknown as Record<string, unknown>,
+        });
+      }),
+    );
 
     await Promise.all(
       record.attachments.map((attachment) => this.storageService.deleteObject(attachment.fileName)),
@@ -525,6 +580,9 @@ export class MaintenanceService {
 
   private toUpdateMaintenanceData(input: UpdateMaintenanceRecordInput) {
     return {
+      // Said outright: with only line items to change, Prisma would not write the
+      // record's own row, and its revision would stay where it was.
+      updatedAt: new Date(),
       category: input.category,
       serviceDate: input.serviceDate ? new Date(input.serviceDate) : undefined,
       odometer: input.odometer,
@@ -541,7 +599,8 @@ export class MaintenanceService {
       discountAmount: input.discountAmount,
       notes: input.notes,
       metadata: input.metadata !== undefined ? this.toJsonValue(input.metadata) : undefined,
-      nextDueDate: input.nextDueDate ? new Date(input.nextDueDate) : undefined,
+      // Null clears it; undefined leaves it.
+      nextDueDate: input.nextDueDate ? new Date(input.nextDueDate) : input.nextDueDate,
       nextDueOdometer: input.nextDueOdometer,
       lineItems:
         input.lineItems !== undefined
@@ -629,6 +688,7 @@ export class MaintenanceService {
       lineItems: record.lineItems.map((lineItem) => this.toMaintenanceLineItem(lineItem)),
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
+      revision: record.revision,
     } satisfies MaintenanceRecord;
   }
 

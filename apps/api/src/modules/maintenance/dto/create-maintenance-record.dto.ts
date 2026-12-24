@@ -85,6 +85,11 @@ export class CreateMaintenanceLineItemDto {
 }
 
 export class CreateMaintenanceRecordDto {
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @IsDateString()
   serviceDate!: string;
 

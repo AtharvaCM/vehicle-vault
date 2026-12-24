@@ -41,7 +41,7 @@ export class UpdateMaintenanceRecordDto {
   @IsOptional()
   @IsString()
   @MaxLength(120)
-  workshopName?: string;
+  workshopName?: string | null;
 
   @IsOptional()
   @IsString()
@@ -100,7 +100,7 @@ export class UpdateMaintenanceRecordDto {
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsObject()
@@ -108,13 +108,13 @@ export class UpdateMaintenanceRecordDto {
 
   @IsOptional()
   @IsDateString()
-  nextDueDate?: string;
+  nextDueDate?: string | null;
 
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 0 })
   @Min(0)
-  nextDueOdometer?: number;
+  nextDueOdometer?: number | null;
 
   @IsOptional()
   @IsArray()

@@ -814,6 +814,10 @@ model MaintenanceRecord {
   nextDueReminder Reminder?
   createdAt       DateTime                @default(now())
   updatedAt       DateTime                @updatedAt
+  /// Soft delete, as on FuelLog. Its reminder and claim let go of it.
+  deletedAt       DateTime?
+  /// Stamped by the `stamp_sync_revision` trigger; see FuelLog.
+  revision        Int                     @default(0)
   vehicle         Vehicle                 @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   attachments     Attachment[]
   lineItems       MaintenanceLineItem[]
@@ -822,6 +826,7 @@ model MaintenanceRecord {
   @@index([vehicleId, serviceDate(sort: Desc)])
   @@index([vehicleId, status, serviceDate(sort: Desc)])
   @@index([vehicleId, invoiceNumber])
+  @@index([revision])
 }
 
 model MaintenanceLineItem {

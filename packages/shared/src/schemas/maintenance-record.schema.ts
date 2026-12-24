@@ -10,6 +10,8 @@ const isoDateTimeString = z.string().datetime({ offset: true });
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 
 export const MaintenanceRecordCreateSchema = z.object({
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  id: z.string().uuid().optional(),
   vehicleId: z.string().trim().min(1),
   category: z.nativeEnum(MaintenanceCategory),
   serviceDate: isoDateTimeString,
@@ -39,9 +41,17 @@ export const MaintenanceRecordCreateSchema = z.object({
 });
 
 export const MaintenanceRecordUpdateSchema = MaintenanceRecordCreateSchema.omit({
+  id: true,
   vehicleId: true,
 })
   .partial()
+  .extend({
+    /** Null clears one. */
+    workshopName: z.string().trim().max(120).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+    nextDueDate: isoDateTimeString.nullable().optional(),
+    nextDueOdometer: z.number().int().nonnegative().nullable().optional(),
+  })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one maintenance field must be provided for update',
   });
@@ -52,5 +62,7 @@ export const MaintenanceRecordSchema = MaintenanceRecordCreateSchema.omit({
   id: z.string().trim().min(1),
   createdAt: isoDateTimeString,
   updatedAt: isoDateTimeString,
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
   lineItems: z.array(MaintenanceLineItemSchema).optional(),
 });

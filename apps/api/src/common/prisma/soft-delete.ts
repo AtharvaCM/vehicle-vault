@@ -58,7 +58,7 @@ const liveFilters = new Map<string, Filter | null>();
 /**
  * What makes a row of `modelName` live: its own `deletedAt` being null, or, for
  * a model without one, every owner it would once have been cascade-deleted with
- * being live. So a deleted vehicle hides its service records and memberships
+ * being live. So a deleted vehicle hides its accessories and memberships
  * although none of those carries a marker. Null when nothing above
  * the model can be soft-deleted.
  */
