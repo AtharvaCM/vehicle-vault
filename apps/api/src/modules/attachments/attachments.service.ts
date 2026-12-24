@@ -1,6 +1,8 @@
 import { AuditResourceType, Prisma } from '@prisma/client';
 import {
   BadRequestException,
+  ConflictException,
+  GoneException,
   Injectable,
   NotFoundException,
   InternalServerErrorException,
@@ -24,6 +26,7 @@ import { randomUUID } from 'node:crypto';
 
 import { SupabaseStorageService } from '../../common/storage/supabase-storage.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { isUniqueViolation } from '../../common/sync/create-once';
 import { AuditService } from '../audit/audit.service';
 import { AUDIT_ACTIONS } from '../audit/audit.actions';
 import { ExtractionService } from '../extraction/extraction.service';
@@ -73,6 +76,7 @@ export type DocumentAttachmentKind = 'insurance' | 'warranty' | 'registration' |
 
 /** Which Attachment column holds the owner, for each way an attachment is stored. */
 type AttachmentOwnerColumn =
+  | { maintenanceRecordId: string }
   | { vehicleLoanId: string }
   | { insurancePolicyId: string }
   | { warrantyId: string }
@@ -146,6 +150,16 @@ export class AttachmentsService {
     return { vehicleId: document.vehicleId, vehicleOwnerId: document.vehicle.userId };
   }
 
+  /** For the sync feed, which has already checked that the user may open them. */
+  async getAttachmentsByIds(ids: string[]) {
+    if (ids.length === 0) return [];
+    const attachments = await this.prisma.attachment.findMany({
+      where: { id: { in: ids } },
+      include: attachmentInclude,
+    });
+    return attachments.map((attachment) => this.toAttachment(attachment));
+  }
+
   getExtractionStatus() {
     return {
       available:
@@ -187,9 +201,14 @@ export class AttachmentsService {
     return attachments.map((attachment) => this.toAttachment(attachment));
   }
 
-  async uploadLoanAttachments(userId: string, loanId: string, files: AttachmentUploadFile[]) {
+  async uploadLoanAttachments(
+    userId: string,
+    loanId: string,
+    files: AttachmentUploadFile[],
+    ids?: string[],
+  ) {
     await this.vehicleLoansService.getById(userId, loanId);
-    return this.storeAttachments(userId, { vehicleLoanId: loanId }, loanId, userId, files);
+    return this.storeAttachments(userId, { vehicleLoanId: loanId }, loanId, userId, files, ids);
   }
 
   /**
@@ -222,10 +241,11 @@ export class AttachmentsService {
     userId: string,
     accessoryId: string,
     files: AttachmentUploadFile[],
+    ids?: string[],
   ) {
     const { vehicleId, vehicleOwnerId } = await this.resolveAccessoryVehicle(accessoryId);
     await this.access.assertEditor(userId, vehicleId);
-    return this.storeAttachments(userId, { accessoryId }, accessoryId, vehicleOwnerId, files);
+    return this.storeAttachments(userId, { accessoryId }, accessoryId, vehicleOwnerId, files, ids);
   }
 
   async listByDocument(userId: string, kind: DocumentAttachmentKind, documentId: string) {
@@ -244,6 +264,7 @@ export class AttachmentsService {
     kind: DocumentAttachmentKind,
     documentId: string,
     files: AttachmentUploadFile[],
+    ids?: string[],
   ) {
     const { vehicleId, vehicleOwnerId } = await this.resolveDocumentVehicle(kind, documentId);
     await this.access.assertEditor(userId, vehicleId);
@@ -253,6 +274,7 @@ export class AttachmentsService {
       documentId,
       vehicleOwnerId,
       files,
+      ids,
     );
   }
 
@@ -262,6 +284,10 @@ export class AttachmentsService {
    * step fails, what was uploaded is removed again. Files live under the
    * uploader's own prefix, `attachments/<userId>/<ownerId>/`, which is what
    * account deletion sweeps.
+   *
+   * `ids` are the client's own, one per file. A file already stored under its id
+   * is answered from the stored row and not uploaded again, so a phone can
+   * safely resend an upload it never got an answer to.
    */
   private async storeAttachments(
     userId: string,
@@ -269,15 +295,20 @@ export class AttachmentsService {
     ownerId: string,
     auditOwnerUserId: string,
     files: AttachmentUploadFile[],
+    ids?: string[],
   ) {
     if (!files.length) {
       throw new BadRequestException('Add at least one attachment to upload.');
     }
 
+    const stored = await this.findAlreadyStored(owner, ids);
+    const pending = files
+      .map((file, index) => ({ file, id: ids?.[index] ?? randomUUID() }))
+      .filter(({ id }) => !stored.has(id));
+
     const preparedFiles = await Promise.all(
-      files.map(async (file) => {
+      pending.map(async ({ file, id }) => {
         const preparedFile = await convertHeicToJpegIfNeeded(file);
-        const id = randomUUID();
         const fileName = buildStoredAttachmentPath(
           userId,
           ownerId,
@@ -339,11 +370,41 @@ export class AttachmentsService {
         }
         return created;
       });
-      return attachments.map((attachment) => this.toAttachment(attachment));
+      const byId = new Map([...stored, ...attachments.map((row) => [row.id, row] as const)]);
+      const order = ids ?? attachments.map((row) => row.id);
+      return order.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [this.toAttachment(row)] : [];
+      });
     } catch (error) {
       await this.cleanupUploadedObjects(uploadedPaths);
+      if (ids && isUniqueViolation(error)) {
+        throw new ConflictException('This upload is already in progress. Try again shortly.');
+      }
       throw error;
     }
+  }
+
+  /** The files of an upload that an earlier attempt already stored, by id. */
+  private async findAlreadyStored(owner: AttachmentOwnerColumn, ids: string[] | undefined) {
+    const stored = new Map<string, AttachmentWithExtraction>();
+    if (!ids) return stored;
+
+    const rows = await this.prisma.withDeleted.attachment.findMany({
+      where: { id: { in: ids } },
+      include: attachmentInclude,
+    });
+    const [column, ownerId] = Object.entries(owner)[0] as [keyof AttachmentWithExtraction, string];
+    for (const row of rows) {
+      if (row[column] !== ownerId) {
+        throw new ConflictException('This id is already used by another attachment.');
+      }
+      if (row.deletedAt) {
+        throw new GoneException('This attachment has been deleted.');
+      }
+      stored.set(row.id, row);
+    }
+    return stored;
   }
 
   async listByMaintenanceRecord(userId: string, recordId: string) {
@@ -685,88 +746,22 @@ export class AttachmentsService {
     };
   }
 
-  async uploadAttachments(userId: string, recordId: string, files: AttachmentUploadFile[]) {
+  async uploadAttachments(
+    userId: string,
+    recordId: string,
+    files: AttachmentUploadFile[],
+    ids?: string[],
+  ) {
     await this.maintenanceService.getRecordById(userId, recordId);
     await this.assertEditorOnMaintenanceRecord(userId, recordId);
-
-    if (!files.length) {
-      throw new BadRequestException('Add at least one attachment to upload.');
-    }
-
-    const preparedFiles = await Promise.all(
-      files.map(async (file) => {
-        const preparedFile = await convertHeicToJpegIfNeeded(file);
-        const id = randomUUID();
-        const fileName = buildStoredAttachmentPath(
-          userId,
-          recordId,
-          preparedFile.originalFileName,
-          preparedFile.storageExtension,
-        );
-
-        return {
-          id,
-          maintenanceRecordId: recordId,
-          kind: this.getAttachmentKind(preparedFile.mimeType),
-          fileName,
-          originalFileName: preparedFile.originalFileName,
-          mimeType: preparedFile.mimeType,
-          size: preparedFile.size,
-          url: `/api/attachments/${id}/file`,
-          uploadedAt: new Date(),
-          buffer: preparedFile.buffer,
-        };
-      }),
+    return this.storeAttachments(
+      userId,
+      { maintenanceRecordId: recordId },
+      recordId,
+      userId,
+      files,
+      ids,
     );
-
-    const uploadedPaths: string[] = [];
-
-    try {
-      for (const file of preparedFiles) {
-        await this.storageService.uploadObject(file.fileName, file.buffer, file.mimeType);
-        uploadedPaths.push(file.fileName);
-      }
-    } catch (error) {
-      await this.cleanupUploadedObjects(uploadedPaths);
-      throw error;
-    }
-
-    try {
-      const attachments = await this.prisma.$transaction(async (tx) => {
-        const created = [];
-        for (const file of preparedFiles) {
-          const row = await tx.attachment.create({
-            data: {
-              id: file.id,
-              maintenanceRecordId: file.maintenanceRecordId,
-              kind: file.kind,
-              fileName: file.fileName,
-              originalFileName: file.originalFileName,
-              mimeType: file.mimeType,
-              size: file.size,
-              url: file.url,
-              uploadedAt: file.uploadedAt,
-            },
-            include: attachmentInclude,
-          });
-          await this.auditService.track(tx, {
-            actorUserId: userId,
-            ownerUserId: userId,
-            action: AUDIT_ACTIONS.attachment.uploaded,
-            resourceType: AuditResourceType.attachment,
-            resourceId: row.id,
-            after: row as unknown as Record<string, unknown>,
-          });
-          created.push(row);
-        }
-        return created;
-      });
-
-      return attachments.map((attachment) => this.toAttachment(attachment));
-    } catch (error) {
-      await this.cleanupUploadedObjects(uploadedPaths);
-      throw error;
-    }
   }
 
   async deleteAttachment(userId: string, attachmentId: string) {
@@ -794,7 +789,10 @@ export class AttachmentsService {
     await this.storageService.deleteObject(attachment.fileName);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.attachment.delete({ where: { id: attachmentId } });
+      await tx.attachment.update({
+        where: { id: attachmentId },
+        data: { deletedAt: new Date() },
+      });
       await this.auditService.track(tx, {
         actorUserId: userId,
         ownerUserId: auditOwnerUserId,
@@ -843,13 +841,14 @@ export class AttachmentsService {
     }
 
     if (missingAttachmentIds.length > 0) {
-      await this.prisma.attachment.deleteMany({
+      await this.prisma.attachment.updateMany({
         where: {
           id: {
             in: missingAttachmentIds,
           },
           ...reconcilableBy,
         },
+        data: { deletedAt: new Date() },
       });
     }
 
@@ -932,6 +931,8 @@ export class AttachmentsService {
       size: attachment.size,
       url: attachment.url,
       uploadedAt: attachment.uploadedAt.toISOString(),
+      updatedAt: attachment.updatedAt?.toISOString(),
+      revision: attachment.revision,
       ...(attachment.extraction
         ? { extraction: this.toAttachmentExtraction(attachment.extraction) }
         : {}),

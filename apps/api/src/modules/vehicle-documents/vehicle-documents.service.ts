@@ -81,6 +81,13 @@ export class VehicleDocumentsService {
     return lists.flat();
   }
 
+  /** For the sync feed, which has already checked that the user may open them. */
+  async getDocumentsByIds(ids: string[]): Promise<VehicleDocument[]> {
+    if (ids.length === 0) return [];
+    const lists = await Promise.all(this.adapters.map((a) => a.findByIds(ids)));
+    return lists.flat();
+  }
+
   async create(
     userId: string,
     vehicleId: string,
@@ -155,11 +162,12 @@ export class VehicleDocumentsService {
     userId: string,
     id: string,
     payload: UpdateVehicleDocumentInput,
+    expectedRevision?: number,
   ): Promise<VehicleDocument> {
     const input = UpdateVehicleDocumentSchema.parse(payload);
     const owned = await this.findOwned(userId, id, input.kind, 'editor');
     const adapter = this.requireAdapter(input.kind);
-    const updated = await adapter.update(owned.id, input as never);
+    const updated = await adapter.update(owned.id, input as never, expectedRevision);
     await this.auditService.track(this.prisma, {
       actorUserId: userId,
       ownerUserId: userId,
@@ -173,13 +181,18 @@ export class VehicleDocumentsService {
     return updated;
   }
 
-  async remove(userId: string, kind: VehicleDocumentKind, id: string): Promise<void> {
+  async remove(
+    userId: string,
+    kind: VehicleDocumentKind,
+    id: string,
+    expectedRevision?: number,
+  ): Promise<void> {
     const owned = await this.findOwned(userId, id, kind, 'editor');
     const adapter = this.requireAdapter(kind);
-    // Read before the delete: the cascade takes the attachment rows with it,
-    // and with them the only record of where their files are stored.
+    // Read before the delete, which hides the attachment rows, and with them
+    // the only record of where their files are stored.
     const storedFiles = await this.storedFilesOf(kind, owned.id);
-    await adapter.remove(owned.id);
+    await adapter.remove(owned.id, expectedRevision);
     await this.auditService.track(this.prisma, {
       actorUserId: userId,
       ownerUserId: userId,
@@ -195,7 +208,8 @@ export class VehicleDocumentsService {
   private async storedFilesOf(kind: VehicleDocumentKind, documentId: string): Promise<string[]> {
     const owner =
       kind === 'insurance'
-        ? { insurancePolicyId: documentId }
+        ? // A policy's claims go with it, and so do their files.
+          { OR: [{ insurancePolicyId: documentId }, { claim: { insurancePolicyId: documentId } }] }
         : kind === 'warranty'
           ? { warrantyId: documentId }
           : { complianceDocumentId: documentId };

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, extname } from 'node:path';
 
 import { BadRequestException } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import heicConvert from 'heic-convert';
 
 import {
@@ -229,4 +230,22 @@ function matchesHeifFileSignature(buffer: Buffer) {
 
   const brand = buffer.subarray(8, 12).toString('ascii');
   return ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'].includes(brand);
+}
+
+/**
+ * The client's own ids for an upload, from the multipart `ids` field: repeated,
+ * or comma-separated, in the order of `files`. Undefined when it sent none.
+ */
+export function parseAttachmentIds(value: unknown, fileCount: number): string[] | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parts: unknown[] = Array.isArray(value) ? value : String(value).split(',');
+  const ids = parts.map((part) => String(part).trim().toLowerCase());
+  if (
+    ids.length !== fileCount ||
+    new Set(ids).size !== ids.length ||
+    !ids.every((id) => isUUID(id))
+  ) {
+    throw new BadRequestException('Send one distinct UUID in "ids" for each file, in order.');
+  }
+  return ids;
 }

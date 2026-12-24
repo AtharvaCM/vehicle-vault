@@ -513,6 +513,7 @@ describe('AuthService', () => {
         updatedAt: createdAt,
       },
       sessionId: 'session-7',
+      isReplay: false,
     });
     jwtService.signAsync.mockResolvedValueOnce('next-access-token');
     tokenService.rotateSession.mockResolvedValueOnce({
@@ -527,10 +528,15 @@ describe('AuthService', () => {
     expect(tokenService.verifyRefreshToken).toHaveBeenCalledWith('current-refresh-token');
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
     // The same session, its token rotated: no new session per refresh.
-    expect(tokenService.rotateSession).toHaveBeenCalledWith('user-1', 'session-7', {
-      userAgent: null,
-      location: null,
-    });
+    expect(tokenService.rotateSession).toHaveBeenCalledWith(
+      'user-1',
+      'session-7',
+      {
+        userAgent: null,
+        location: null,
+      },
+      { refreshToken: 'current-refresh-token', isReplay: false },
+    );
     expect(tokenService.startSession).not.toHaveBeenCalled();
     expect(jwtService.signAsync).toHaveBeenCalledWith(
       expect.objectContaining({ sid: 'session-7' }),
@@ -916,10 +922,15 @@ describe('AuthService', () => {
       expect(await compare('new-password-2', data.passwordHash)).toBe(true);
       // Every other device is signed out; this one carries on, rotated.
       expect(tokenService.revokeSessions).toHaveBeenCalledWith('user-1', 'session-this');
-      expect(tokenService.rotateSession).toHaveBeenCalledWith('user-1', 'session-this', {
-        userAgent: null,
-        location: null,
-      });
+      expect(tokenService.rotateSession).toHaveBeenCalledWith(
+        'user-1',
+        'session-this',
+        {
+          userAgent: null,
+          location: null,
+        },
+        undefined,
+      );
       expect(tokenService.startSession).not.toHaveBeenCalled();
       expect(response).toMatchObject({
         accessToken: 'access-token',

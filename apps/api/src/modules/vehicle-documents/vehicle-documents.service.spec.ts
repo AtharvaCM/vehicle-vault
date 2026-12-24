@@ -307,6 +307,7 @@ describe('VehicleDocumentsService', () => {
       expect(warranty.update).toHaveBeenCalledWith(
         'wty-1',
         expect.objectContaining({ kind: 'warranty', notes: 'updated' }),
+        undefined,
       );
       expect(insurance.update).not.toHaveBeenCalled();
       expect(result.notes).toBe('updated');
@@ -322,7 +323,7 @@ describe('VehicleDocumentsService', () => {
 
       await service.remove('user-1', 'insurance', 'pol-1');
 
-      expect(insurance.remove).toHaveBeenCalledWith('pol-1');
+      expect(insurance.remove).toHaveBeenCalledWith('pol-1', undefined);
       expect(warranty.remove).not.toHaveBeenCalled();
     });
 
@@ -346,13 +347,16 @@ describe('VehicleDocumentsService', () => {
       await service.remove('user-1', 'insurance', 'pol-1');
 
       expect(prisma.attachment.findMany).toHaveBeenCalledWith({
-        where: { insurancePolicyId: 'pol-1' },
+        // The policy's claims go with it, and so do their files.
+        where: {
+          OR: [{ insurancePolicyId: 'pol-1' }, { claim: { insurancePolicyId: 'pol-1' } }],
+        },
         select: { fileName: true },
       });
       expect(storageService.deleteObject).toHaveBeenCalledWith(
         'attachments/user-1/pol-1/policy.pdf',
       );
-      // Read first, delete the files last: the cascade takes the paths with the rows.
+      // Read first, delete the files last: the delete hides the rows that hold the paths.
       expect(order).toEqual(['row', 'file']);
     });
 
@@ -391,7 +395,7 @@ describe('VehicleDocumentsService', () => {
       storageService.deleteObject.mockRejectedValueOnce(new Error('storage is down'));
 
       await expect(service.remove('user-1', 'insurance', 'pol-1')).resolves.toBeUndefined();
-      expect(insurance.remove).toHaveBeenCalledWith('pol-1');
+      expect(insurance.remove).toHaveBeenCalledWith('pol-1', undefined);
     });
   });
 

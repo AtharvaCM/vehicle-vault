@@ -55,11 +55,10 @@ test('user can manage insurance and warranty documents via unified route', async
   await expect(page.getByText('#WAR98765')).toBeVisible();
 
   // ── 5. Edit Insurance ──────────────────────────────────────────────
-  // Click the pencil (edit) button on the insurance card
   const insuranceCard = page
     .locator('[data-slot="card"]')
     .filter({ hasText: 'Test Insurance Corp' });
-  await insuranceCard.getByRole('button').first().click(); // Pencil is first, Trash is second
+  await insuranceCard.getByRole('button', { name: 'Edit document' }).click();
   await expect(page.getByRole('heading', { name: /edit insurance policy/i })).toBeVisible();
   // Change the provider name
   await page.getByLabel(/provider name/i).clear();
@@ -73,7 +72,7 @@ test('user can manage insurance and warranty documents via unified route', async
   const warrantyCard = page
     .locator('[data-slot="card"]')
     .filter({ hasText: 'Test Motors Warranty' });
-  await warrantyCard.getByRole('button').first().click();
+  await warrantyCard.getByRole('button', { name: 'Edit document' }).click();
   await expect(page.getByRole('heading', { name: /edit warranty coverage/i })).toBeVisible();
   await page.getByLabel(/provider\/brand/i).clear();
   await page.getByLabel(/provider\/brand/i).fill('Updated Motors Warranty');
@@ -83,11 +82,11 @@ test('user can manage insurance and warranty documents via unified route', async
 
   // ── 7. Delete Both ─────────────────────────────────────────────────
 
-  // Delete warranty (the trash icon is the second button in the card)
+  // Delete warranty
   const updatedWarrantyCard = page
     .locator('[data-slot="card"]')
     .filter({ hasText: 'Updated Motors Warranty' });
-  await updatedWarrantyCard.getByRole('button').nth(1).click();
+  await updatedWarrantyCard.getByRole('button', { name: 'Delete document' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Updated Motors Warranty')).not.toBeVisible();
 
@@ -95,7 +94,7 @@ test('user can manage insurance and warranty documents via unified route', async
   const updatedInsuranceCard = page
     .locator('[data-slot="card"]')
     .filter({ hasText: 'Updated Insurance Corp' });
-  await updatedInsuranceCard.getByRole('button').nth(1).click();
+  await updatedInsuranceCard.getByRole('button', { name: 'Delete document' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Updated Insurance Corp')).not.toBeVisible();
 });

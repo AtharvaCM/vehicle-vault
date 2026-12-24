@@ -11,6 +11,7 @@ import { UsersModule } from '../users/users.module';
 import { AccountSelfDeletionService } from './account-self-deletion.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { GoogleIdTokenService } from './google-id-token.service';
 import { OAuthController } from './oauth.controller';
 import { OAuthService } from './oauth.service';
 import { GithubStrategy } from './strategies/github.strategy';
@@ -37,6 +38,7 @@ import { TokenService } from './token.service';
     AuthService,
     AccountSelfDeletionService,
     OAuthService,
+    GoogleIdTokenService,
     TokenService,
     JwtStrategy,
     GoogleStrategy,

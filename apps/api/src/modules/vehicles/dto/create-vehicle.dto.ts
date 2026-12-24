@@ -8,6 +8,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -15,6 +16,11 @@ import {
 } from 'class-validator';
 
 export class CreateVehicleDto {
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   // One spelling per plate (MH12DM0002), whatever spacing the client sent.
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? compactRegistrationNumber(value) : value,

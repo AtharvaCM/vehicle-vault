@@ -1,0 +1,111 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { Alert } from 'react-native';
+
+import { LocalStore } from '../lib/db/localStore';
+import { SyncEngine } from '../lib/sync/syncEngine';
+import type { RootParams } from '../navigation/types';
+import { FakeServer, VEHICLE_ID } from '../test/fakeServer';
+import { MemoryFiles } from '../test/memoryFiles';
+import { openNodeDatabase } from '../test/nodeDatabase';
+import { PaperFormScreen } from './PaperFormScreen';
+import { PaperScreen } from './PaperScreen';
+import { PapersScreen } from './PapersScreen';
+
+let mockStore: LocalStore;
+const mockClient = new QueryClient({
+  defaultOptions: { queries: { gcTime: Infinity, retry: false } },
+});
+jest.mock('../state/account', () => {
+  const { useQuery } =
+    jest.requireActual<typeof import('@tanstack/react-query')>('@tanstack/react-query');
+  const useLocal = (key: unknown[], queryFn: () => Promise<unknown>) =>
+    useQuery({ queryKey: key, queryFn });
+  return {
+    useVehicle: (id: string) => useLocal(['vehicle', id], () => mockStore.getVehicle(id)),
+    usePapers: (id: string) => useLocal(['papers', id], () => mockStore.listPapers(id)),
+    usePaper: (id?: string) =>
+      useLocal(['paper', id], async () => (id ? mockStore.papers.get(id) : null)),
+    usePaperFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
+    useSync: () => ({
+      isSyncing: false,
+      sync: jest.fn(),
+      fetchFile: jest.fn(),
+      change: async (work: (store: LocalStore) => Promise<void>) => {
+        await work(mockStore);
+        await mockClient.invalidateQueries();
+      },
+    }),
+  };
+});
+
+const Stack = createNativeStackNavigator<RootParams>();
+
+describe('papers', () => {
+  beforeEach(async () => {
+    mockClient.clear();
+    mockStore = await LocalStore.open(openNodeDatabase(), new MemoryFiles());
+    await new SyncEngine(new FakeServer(), mockStore).sync();
+    render(
+      <QueryClientProvider client={mockClient}>
+        <NavigationContainer>
+          <Stack.Navigator>
+            <Stack.Screen
+              name="Papers"
+              component={PapersScreen}
+              initialParams={{ vehicleId: VEHICLE_ID }}
+            />
+            <Stack.Screen name="Paper" component={PaperScreen} />
+            <Stack.Screen name="PaperForm" component={PaperFormScreen} />
+          </Stack.Navigator>
+        </NavigationContainer>
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/No papers yet/);
+  });
+
+  const addPuc = async () => {
+    fireEvent.press(screen.getByText('Add a paper'));
+    fireEvent.press(await screen.findByText('PUC certificate'));
+    fireEvent.changeText(await screen.findByTestId('number'), 'MH-77');
+    fireEvent.press(screen.getByText('Save'));
+    await screen.findByText('Does not expire');
+  };
+
+  it('adds a paper and lands on it, ready for a photo', async () => {
+    await addPuc();
+    expect(screen.getByText('MH-77')).toBeTruthy();
+
+    jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/big.jpg', width: 4000, height: 3000 }],
+    });
+    fireEvent.press(screen.getByText('Take a photo'));
+
+    expect(await screen.findByText('PUC certificate.jpg')).toBeTruthy();
+    expect(screen.getByText('Saved on this phone, not sent yet')).toBeTruthy();
+    expect(await mockStore.counts()).toEqual({ unsent: 2, needsAttention: 0 });
+  });
+
+  it('says what to do when the camera is not allowed', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await addPuc();
+    jest
+      .mocked(ImagePicker.requestCameraPermissionsAsync)
+      .mockResolvedValueOnce({ granted: false } as ImagePicker.CameraPermissionResponse);
+    fireEvent.press(screen.getByText('Take a photo'));
+    await screen.findByText('Take a photo');
+    expect(alert).toHaveBeenCalledWith('Not added', expect.stringContaining('Allow the camera'));
+  });
+
+  it('asks for the end date of a policy, and saves nothing without it', async () => {
+    fireEvent.press(screen.getByText('Add a paper'));
+    fireEvent.press(await screen.findByText('Insurance policy'));
+    fireEvent.press(await screen.findByText('Save'));
+    expect(await screen.findByText('Add the end date')).toBeTruthy();
+    expect((await mockStore.counts()).unsent).toBe(0);
+  });
+});

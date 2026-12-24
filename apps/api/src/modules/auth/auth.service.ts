@@ -238,8 +238,14 @@ export class AuthService {
 
   async refresh(payload: RefreshTokenDto, context: SessionContext = NO_SESSION_CONTEXT) {
     const input = this.validateRefreshTokenInput(payload);
-    const { user, sessionId } = await this.tokenService.verifyRefreshToken(input.refreshToken);
-    return this.buildAuthResponse(this.toUser(user), { sessionId, context });
+    const { user, sessionId, isReplay } = await this.tokenService.verifyRefreshToken(
+      input.refreshToken,
+    );
+    return this.buildAuthResponse(this.toUser(user), {
+      sessionId,
+      context,
+      replacing: { refreshToken: input.refreshToken, isReplay },
+    });
   }
 
   async requestPasswordReset(
@@ -598,16 +604,19 @@ export class AuthService {
     {
       sessionId,
       context,
+      replacing,
       verificationEmail,
     }: {
       sessionId?: string;
       context: SessionContext;
+      /** The refresh token being exchanged, which stays good for the grace window. */
+      replacing?: { refreshToken: string; isReplay: boolean };
       verificationEmail?: VerificationEmailOutcome;
     },
   ): Promise<AuthResponse> {
     const authUser = this.toAuthUser(user);
     const session = sessionId
-      ? await this.tokenService.rotateSession(authUser.id, sessionId, context)
+      ? await this.tokenService.rotateSession(authUser.id, sessionId, context, replacing)
       : await this.tokenService.startSession(authUser.id, context);
     const accessToken = await this.signAccessToken(authUser, session.sessionId);
     const refreshToken = session.refreshToken;

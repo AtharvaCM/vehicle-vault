@@ -50,6 +50,8 @@ export const VehicleDocumentSchema = z.object({
   details: z.record(z.string(), z.unknown()),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
 });
 
 export type VehicleDocument = z.infer<typeof VehicleDocumentSchema>;
@@ -128,13 +130,16 @@ function requireADate(
   });
 }
 
+/** Made by a client that saves offline; sending the same create again is safe. */
+const clientId = { id: z.string().uuid().optional() };
+
 export const CreateVehicleDocumentSchema = z
   .discriminatedUnion('kind', [
-    InsuranceFieldsSchema.extend({ kind: z.literal('insurance') }),
-    WarrantyFieldsSchema.extend({ kind: z.literal('warranty') }),
-    ComplianceFieldsSchema.extend({ kind: z.literal('registration') }),
-    ComplianceFieldsSchema.extend({ kind: z.literal('puc') }),
-    ComplianceFieldsSchema.extend({ kind: z.literal('road_tax') }),
+    InsuranceFieldsSchema.extend({ ...clientId, kind: z.literal('insurance') }),
+    WarrantyFieldsSchema.extend({ ...clientId, kind: z.literal('warranty') }),
+    ComplianceFieldsSchema.extend({ ...clientId, kind: z.literal('registration') }),
+    ComplianceFieldsSchema.extend({ ...clientId, kind: z.literal('puc') }),
+    ComplianceFieldsSchema.extend({ ...clientId, kind: z.literal('road_tax') }),
   ])
   .superRefine(requireADate);
 

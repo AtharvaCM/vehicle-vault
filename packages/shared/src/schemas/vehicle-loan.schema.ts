@@ -54,6 +54,8 @@ export const VehicleLoanSchema = VehicleLoanCreateSchema.extend({
   id: z.string().uuid(),
   vehicleId: z.string().uuid(),
   currencyCode: z.string().length(3),
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
   emiAmount: z.number(),
   status: z.nativeEnum(LoanStatus),
   closedAt: z.string().datetime().nullable(),

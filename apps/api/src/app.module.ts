@@ -34,6 +34,7 @@ import { AccessoriesModule } from './modules/accessories/accessories.module';
 import { ServiceBaselineModule } from './modules/service-baseline/service-baseline.module';
 import { TyresModule } from './modules/tyres/tyres.module';
 import { VehicleLoansModule } from './modules/vehicle-loans/vehicle-loans.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { VehicleSharingModule } from './modules/vehicle-sharing/vehicle-sharing.module';
 
 @Module({
@@ -73,6 +74,7 @@ import { VehicleSharingModule } from './modules/vehicle-sharing/vehicle-sharing.
     ServiceBaselineModule,
     VehicleLoansModule,
     VehicleSharingModule,
+    SyncModule,
   ],
 })
 export class AppModule {}

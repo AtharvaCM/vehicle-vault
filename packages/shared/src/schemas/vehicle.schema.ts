@@ -87,6 +87,8 @@ export const VehicleCreateSchema = z.object({
  */
 export const VehicleCreateRequestSchema = VehicleCreateSchema.extend({
   fromCatalogIntent: z.literal(true).optional(),
+  /** Made by a client that saves offline; sending the same create again is safe. */
+  id: z.string().uuid().optional(),
 });
 
 /**
@@ -106,6 +108,8 @@ export const VehicleSchema = VehicleCreateSchema.extend({
   id: z.string().trim().min(1),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
   catalogVariantId: z.string().uuid().optional().nullable(),
   /** Current user's role on this vehicle. Omitted by older API versions. */
   currentUserRole: z.nativeEnum(VehicleRole).optional(),

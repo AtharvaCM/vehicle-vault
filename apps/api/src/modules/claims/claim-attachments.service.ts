@@ -178,7 +178,10 @@ export class ClaimAttachmentsService {
   async remove(userId: string, attachmentId: string) {
     const attachment = await this.getOwnedAttachment(userId, attachmentId);
     await this.storageService.deleteObject(attachment.fileName);
-    await this.prisma.attachment.delete({ where: { id: attachmentId } });
+    await this.prisma.attachment.update({
+      where: { id: attachmentId },
+      data: { deletedAt: new Date() },
+    });
     return { id: attachmentId, deleted: true };
   }
 

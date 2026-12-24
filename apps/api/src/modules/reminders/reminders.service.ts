@@ -7,6 +7,7 @@ import {
   ReminderType,
   ReminderUpdateSchema,
   reminderSnoozeTarget,
+  type CreateReminderInput,
   type Reminder,
   type ReminderSnoozeInput,
   type UpdateReminderInput,
@@ -14,6 +15,8 @@ import {
 } from '@vehicle-vault/shared';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { createOnce } from '../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../common/sync/expected-revision';
 import { AuditService } from '../audit/audit.service';
 import { ProductEventsService } from '../product-events/product-events.service';
 import { AUDIT_ACTIONS } from '../audit/audit.actions';
@@ -34,6 +37,13 @@ const USAGE_PROJECTION_FUEL_LOG_WINDOW_DAYS = 180;
 
 function utcDayOf(date: Date): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/** Without the fields that were not given, which leave a reminder as it is; null clears one. */
+function definedOnly<T extends object>(fields: T) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [Key in keyof T]?: Exclude<T[Key], undefined>;
+  };
 }
 
 /** What a reminder is read with: the odometer its status counts from, and the paper it may follow. */
@@ -115,6 +125,16 @@ export class RemindersService {
     );
   }
 
+  /** For the sync feed, which has already checked that the user may open them. */
+  async getRemindersByIds(ids: string[]) {
+    if (ids.length === 0) return [];
+    const reminders = await this.prisma.reminder.findMany({
+      where: { id: { in: ids } },
+      include: REMINDER_INCLUDE,
+    });
+    return reminders.map((reminder) => this.toReminder(reminder));
+  }
+
   async getReminderById(userId: string, reminderId: string) {
     const reminder = await this.getStoredReminderById(userId, reminderId);
     const cadence = await this.loadCadenceForVehicle(reminder.vehicleId);
@@ -129,9 +149,24 @@ export class RemindersService {
       ...payload,
       vehicleId,
     });
-    const reminder = await this.prisma.$transaction(async (tx) => {
+    const reminder = await createOnce({
+      id: payload.id,
+      find: async (id) => {
+        const row = await this.prisma.withDeleted.reminder.findUnique({ where: { id } });
+        return row && { row, deletedAt: row.deletedAt, isSameRecord: row.vehicleId === vehicleId };
+      },
+      create: () => this.insertReminder(userId, vehicle.odometer, input),
+    });
+
+    return this.getReminderById(userId, reminder.id);
+  }
+
+  private insertReminder(userId: string, odometer: number, input: CreateReminderInput) {
+    const { vehicleId } = input;
+    return this.prisma.$transaction(async (tx) => {
       const created = await tx.reminder.create({
         data: {
+          ...(input.id ? { id: input.id } : {}),
           vehicleId,
           title: input.title,
           type: input.type as PrismaReminderType,
@@ -142,7 +177,7 @@ export class RemindersService {
           repeatEveryKm: input.repeatEveryKm ?? null,
           status: this.computeReminderStatus(
             { dueDate: input.dueDate, dueOdometer: input.dueOdometer },
-            vehicle.odometer,
+            odometer,
           ),
         },
       });
@@ -167,11 +202,19 @@ export class RemindersService {
       );
       return created;
     });
-
-    return this.getReminderById(userId, reminder.id);
   }
 
-  async updateReminder(userId: string, reminderId: string, payload: UpdateReminderDto) {
+  /**
+   * Changes what is given and, with `completedAt`, marks it done in the same
+   * write, which is how a phone sends a reminder edited and ticked off with no
+   * signal. One that is already done stays done as it was.
+   */
+  async updateReminder(
+    userId: string,
+    reminderId: string,
+    payload: UpdateReminderDto,
+    expectedRevision?: number,
+  ) {
     const reminder = await this.getStoredReminderById(userId, reminderId);
     await this.access.assertEditor(userId, reminder.vehicleId);
     const input = this.validateUpdateReminderInput(payload);
@@ -179,62 +222,88 @@ export class RemindersService {
     // Changing the type away from the paper's kind stops it following the paper.
     const unlinks =
       paper !== null && input.type !== undefined && renewalKindOf(input.type) !== paper.kind;
-    if (paper && !unlinks && input.dueDate !== undefined && paper.endDate) {
-      if (utcDayOf(new Date(input.dueDate)) !== utcDayOf(paper.endDate)) {
+    const paperEnd = paper && !unlinks ? paper.endDate : null;
+    if (paperEnd && input.dueDate !== undefined) {
+      if (input.dueDate === null || utcDayOf(new Date(input.dueDate)) !== utcDayOf(paperEnd)) {
         throw new BadRequestException(
           'This reminder follows its paper: its due date is the paper’s end date. Change the paper instead.',
         );
       }
     }
-    const dueDate =
-      paper && !unlinks && paper.endDate
-        ? paper.endDate.toISOString()
-        : input.dueDate !== undefined
-          ? input.dueDate
-          : reminder.dueDate?.toISOString();
-    const dueOdometer =
-      input.dueOdometer !== undefined ? input.dueOdometer : (reminder.dueOdometer ?? undefined);
-    const reminderStatus = this.computeReminderStatus(
-      {
-        dueDate,
-        dueOdometer,
-        completedAt: reminder.completedAt?.toISOString(),
-      },
-      reminder.vehicle.odometer,
-    );
 
-    await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.reminder.update({
-        where: { id: reminderId },
-        data: {
-          title: input.title,
-          type: input.type as PrismaReminderType,
-          dueDate: dueDate ? new Date(dueDate) : undefined,
-          dueOdometer: input.dueOdometer,
-          notes: input.notes,
-          // Undefined leaves the rule as it is; null stops that dimension.
-          repeatEveryMonths: input.repeatEveryMonths,
-          repeatEveryKm: input.repeatEveryKm,
-          status: reminderStatus,
-          ...(unlinks ? { insurancePolicyId: null, complianceDocumentId: null } : {}),
+    const { completedAt, dueDate, ...fields } = input;
+    const edited = {
+      ...reminder,
+      ...definedOnly(fields),
+      type: (input.type ?? reminder.type) as PrismaReminderType,
+      dueDate:
+        paperEnd ??
+        (dueDate === undefined ? reminder.dueDate : dueDate === null ? null : new Date(dueDate)),
+    };
+    if (edited.dueDate === null && edited.dueOdometer === null) {
+      throw new BadRequestException('A reminder needs a due date or a due odometer.');
+    }
+    const changes = {
+      // Undefined leaves a field as it is; null clears it.
+      ...fields,
+      type: input.type as PrismaReminderType | undefined,
+      dueDate: edited.dueDate,
+      status: this.computeReminderStatus(
+        {
+          dueDate: edited.dueDate?.toISOString(),
+          dueOdometer: edited.dueOdometer ?? undefined,
+          completedAt: reminder.completedAt?.toISOString(),
         },
-      });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.reminder.updated,
-        resourceType: AuditResourceType.reminder,
-        resourceId: reminderId,
-        before: reminder as unknown as Record<string, unknown>,
-        after: updated as unknown as Record<string, unknown>,
-      });
-      if (!paper || unlinks) {
-        await linkRenewalReminder(
-          { tx, auditService: this.auditService, actorUserId: userId },
-          reminderId,
-        );
-      }
-    });
+        reminder.vehicle.odometer,
+      ),
+      ...(unlinks ? { insurancePolicyId: null, complianceDocumentId: null } : {}),
+    };
+
+    const now = new Date();
+    const doneAt =
+      completedAt && !reminder.completedAt
+        ? new Date(Math.min(Date.parse(completedAt), now.getTime()))
+        : null;
+    // Before the transaction opens, as in `completeReminder`.
+    const next = doneAt
+      ? await this.serviceScheduleService.buildNextOccurrence(userId, edited, now, {
+          odometer: reminder.vehicle.odometer,
+          at: doneAt,
+        })
+      : null;
+
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        const where = atRevision(reminderId, expectedRevision);
+        if (doneAt) {
+          await this.writeCompletion(tx, userId, reminder, next, doneAt, { where, changes });
+          return;
+        }
+        const updated = await tx.reminder.update({ where, data: changes });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.reminder.updated,
+          resourceType: AuditResourceType.reminder,
+          resourceId: reminderId,
+          before: reminder as unknown as Record<string, unknown>,
+          after: updated as unknown as Record<string, unknown>,
+        });
+        if (!paper || unlinks) {
+          await linkRenewalReminder(
+            { tx, auditService: this.auditService, actorUserId: userId },
+            reminderId,
+          );
+        }
+      }),
+    );
+    // Done or moved, as by a snooze: what the bell says of the old date no longer holds.
+    const isMoved =
+      edited.dueDate?.getTime() !== reminder.dueDate?.getTime() ||
+      edited.dueOdometer !== reminder.dueOdometer;
+    if (doneAt || isMoved) {
+      await this.notificationsService.markReadForReminder(userId, reminderId);
+    }
 
     return this.getReminderById(userId, reminderId);
   }
@@ -355,11 +424,16 @@ export class RemindersService {
     userId: string,
     before: ReminderWithVehicle,
     next: Prisma.ReminderUncheckedCreateInput | null,
-    now: Date,
+    doneAt: Date,
+    /** What else changes in the same write. */
+    edit?: {
+      where: Prisma.ReminderWhereUniqueInput;
+      changes: Prisma.ReminderUncheckedUpdateInput;
+    },
   ) {
     const updated = await tx.reminder.update({
-      where: { id: before.id },
-      data: { completedAt: now, status: ReminderStatus.Completed },
+      where: edit?.where ?? { id: before.id },
+      data: { ...edit?.changes, completedAt: doneAt, status: ReminderStatus.Completed },
     });
     await this.auditService.track(tx, {
       actorUserId: userId,
@@ -444,20 +518,32 @@ export class RemindersService {
     return this.getReminderById(userId, reminderId);
   }
 
-  async deleteReminder(userId: string, reminderId: string) {
+  async deleteReminder(userId: string, reminderId: string, expectedRevision?: number) {
     const before = await this.getReminderById(userId, reminderId);
     await this.access.assertEditor(userId, before.vehicleId);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.reminder.delete({ where: { id: reminderId } });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: userId,
-        action: AUDIT_ACTIONS.reminder.deleted,
-        resourceType: AuditResourceType.reminder,
-        resourceId: reminderId,
-        before: before as unknown as Record<string, unknown>,
-      });
-    });
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.reminder.update({
+          where: atRevision(reminderId, expectedRevision),
+          data: {
+            deletedAt: new Date(),
+            // Each is unique: a deleted reminder must not keep a paper or a
+            // service record from having a new one.
+            insurancePolicyId: null,
+            complianceDocumentId: null,
+            sourceMaintenanceRecordId: null,
+          },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: userId,
+          action: AUDIT_ACTIONS.reminder.deleted,
+          resourceType: AuditResourceType.reminder,
+          resourceId: reminderId,
+          before: before as unknown as Record<string, unknown>,
+        });
+      }),
+    );
 
     return {
       id: reminderId,
@@ -572,6 +658,7 @@ export class RemindersService {
       repeatEveryKm: reminder.repeatEveryKm ?? undefined,
       createdAt: reminder.createdAt.toISOString(),
       updatedAt: reminder.updatedAt.toISOString(),
+      revision: reminder.revision,
       ...(paper ? { renewsDocument: { kind: paper.kind, id: paper.id } } : {}),
       usageProjection,
     };

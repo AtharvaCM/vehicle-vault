@@ -1,0 +1,37 @@
+# With no signal: a policy and its PDF are there to show, and a new paper is
+# saved, survives a restart, and goes out when the signal is back.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Papers.*'
+- tapOn: 'Insurance policy.*'
+- assertVisible: 'Valid until 31 Mar 2030'
+- assertVisible: '2314/5678/9012'
+- assertNotVisible: 'Not on this phone yet'
+- back
+- tapOn: 'Add a paper'
+- tapOn: 'PUC certificate'
+- tapOn:
+    id: 'number'
+- inputText: 'MH77'
+- hideKeyboard
+- tapOn: 'Save'
+- assertVisible: 'MH77'
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: 'Offline. 1 change saved on this phone, not sent yet'
+    timeout: 60000
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Papers.*'
+- assertVisible: 'PUC certificate.*'
+- assertNotVisible: '.*not sent yet.*'

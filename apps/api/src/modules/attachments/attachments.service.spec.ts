@@ -40,8 +40,8 @@ function createHeicBuffer() {
 describe('AttachmentsService', () => {
   type AttachmentDelegateMock = {
     create: ReturnType<typeof vi.fn>;
-    delete: ReturnType<typeof vi.fn>;
-    deleteMany: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
     findFirst: ReturnType<typeof vi.fn>;
     findMany: ReturnType<typeof vi.fn>;
   };
@@ -63,8 +63,8 @@ describe('AttachmentsService', () => {
     $transaction: vi.fn(),
     attachment: {
       create: vi.fn(),
-      delete: vi.fn(),
-      deleteMany: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
     },
@@ -425,14 +425,15 @@ describe('AttachmentsService', () => {
       uploadedAt,
     });
     storageService.deleteObject.mockResolvedValue('deleted');
-    prisma.attachment.delete = vi.fn().mockResolvedValue({ id: 'attachment-1' });
+    prisma.attachment.update = vi.fn().mockResolvedValue({ id: 'attachment-1' });
 
     const result = await service.deleteAttachment('user-1', 'attachment-1');
 
-    expect(prisma.attachment.delete).toHaveBeenCalledWith({
+    expect(prisma.attachment.update).toHaveBeenCalledWith({
       where: {
         id: 'attachment-1',
       },
+      data: { deletedAt: expect.any(Date) },
     });
     expect(storageService.deleteObject).toHaveBeenCalledWith(
       'attachments/user-1/record-1/attachment-1.pdf',
@@ -460,7 +461,7 @@ describe('AttachmentsService', () => {
     await expect(service.deleteAttachment('user-1', 'attachment-1')).rejects.toThrow(
       'storage failed',
     );
-    expect(prisma.attachment.delete).not.toHaveBeenCalled();
+    expect(prisma.attachment.update).not.toHaveBeenCalled();
   });
 
   it('reconciles missing attachment metadata for the current user', async () => {
@@ -468,12 +469,12 @@ describe('AttachmentsService', () => {
       { id: 'attachment-1', fileName: 'attachments/user-1/record-1/attachment-1.pdf' },
       { id: 'attachment-2', fileName: 'attachments/user-1/record-1/attachment-2.pdf' },
     ]);
-    prisma.attachment.deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    prisma.attachment.updateMany = vi.fn().mockResolvedValue({ count: 1 });
     storageService.objectExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
     const result = await service.reconcileAttachments('user-1');
 
-    expect(prisma.attachment.deleteMany).toHaveBeenCalledWith({
+    expect(prisma.attachment.updateMany).toHaveBeenCalledWith({
       where: {
         id: {
           in: ['attachment-1'],
@@ -489,6 +490,7 @@ describe('AttachmentsService', () => {
           },
         ],
       },
+      data: { deletedAt: expect.any(Date) },
     });
     expect(result).toEqual({
       checkedCount: 2,
@@ -504,7 +506,7 @@ describe('AttachmentsService', () => {
       .mockResolvedValue([
         { id: 'claim-attachment-1', fileName: 'claim-attachments/user-1/claim-1/a.png' },
       ]);
-    prisma.attachment.deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    prisma.attachment.updateMany = vi.fn().mockResolvedValue({ count: 1 });
     storageService.objectExists.mockResolvedValueOnce(false);
 
     const result = await service.reconcileAttachments('user-1');

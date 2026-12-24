@@ -11,6 +11,11 @@ function uniqueSuffix() {
   return `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 }
 
+/** Files the app still shows: a deleted one keeps its row, for phones to hear of it. */
+function liveFiles(owner: { insurancePolicyId: string } | { complianceDocumentId: string }) {
+  return prisma.attachment.count({ where: { ...owner, deletedAt: null } });
+}
+
 const policyPdf = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   'fixtures',
@@ -58,16 +63,12 @@ test('a policy keeps its file, and loses it with the policy', async ({ page }) =
   // Upload onto the policy's card.
   await files.getByLabel('Add files to this document').setInputFiles(policyPdf);
   await expect(files.getByRole('button', { name: /^sample-receipt\.pdf/ })).toBeVisible();
-  await expect
-    .poll(() => prisma.attachment.count({ where: { insurancePolicyId: policy.id } }))
-    .toBe(1);
+  await expect.poll(() => liveFiles({ insurancePolicyId: policy.id })).toBe(1);
 
   // Remove it from the card.
   await files.getByRole('button', { name: 'Remove sample-receipt.pdf' }).click();
   await expect(files.getByRole('button', { name: /^sample-receipt\.pdf/ })).toHaveCount(0);
-  await expect
-    .poll(() => prisma.attachment.count({ where: { insurancePolicyId: policy.id } }))
-    .toBe(0);
+  await expect.poll(() => liveFiles({ insurancePolicyId: policy.id })).toBe(0);
 
   // Upload again, then delete the policy: its file goes with it.
   await files.getByLabel('Add files to this document').setInputFiles(policyPdf);
@@ -75,9 +76,7 @@ test('a policy keeps its file, and loses it with the policy', async ({ page }) =
   await card.getByRole('button', { name: 'Delete document' }).first().click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText(policy.provider!)).toHaveCount(0);
-  await expect
-    .poll(() => prisma.attachment.count({ where: { insurancePolicyId: policy.id } }))
-    .toBe(0);
+  await expect.poll(() => liveFiles({ insurancePolicyId: policy.id })).toBe(0);
 });
 
 test('a PUC certificate keeps its photo, and loses it with the record', async ({ page }) => {
@@ -114,16 +113,12 @@ test('a PUC certificate keeps its photo, and loses it with the record', async ({
 
   await files.getByLabel('Add files to this document').setInputFiles(policyPdf);
   await expect(files.getByRole('button', { name: /^sample-receipt\.pdf/ })).toBeVisible();
-  await expect
-    .poll(() => prisma.attachment.count({ where: { complianceDocumentId: puc.id } }))
-    .toBe(1);
+  await expect.poll(() => liveFiles({ complianceDocumentId: puc.id })).toBe(1);
 
   await card.getByRole('button', { name: 'Delete document' }).first().click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText(puc.provider!)).toHaveCount(0);
-  await expect
-    .poll(() => prisma.attachment.count({ where: { complianceDocumentId: puc.id } }))
-    .toBe(0);
+  await expect.poll(() => liveFiles({ complianceDocumentId: puc.id })).toBe(0);
 });
 
 /**

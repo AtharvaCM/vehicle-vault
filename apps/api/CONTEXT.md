@@ -263,6 +263,9 @@ auth (register/login/refresh/OAuth/verify/reset), users, admin (user directory, 
 - `POST /attachments/:attachmentId/extract` reads a file only as a `maintenance_invoice`, which nothing but a **MaintenanceRecord** can take (`applyExtraction` and fill refuse any other owner). So it answers 400 for a **VehicleDocument**'s or **VehicleLoan**'s file, whatever the caller's role, before the file is downloaded or the provider called. Those are read as their own **ExtractionKind** from a fresh upload: `POST /vehicles/:vehicleId/documents/scan` and `POST /vehicle-loans/scan`.
 - An **Attachment** has exactly one owner of five — **MaintenanceRecord**, **InsurancePolicy**, **Warranty**, **Claim**, or **VehicleLoan** — enforced by CHECK constraint `attachment_owner_exclusive`.
 - Running a **DocumentExtraction** over a **MaintenanceRecord**'s files is an edit, not a read: both extract routes assert editor on the vehicle before the file is downloaded. Any member may open the file, but an extraction spends a provider call and overwrites the stored `AttachmentExtraction` row — and only an editor can apply what comes back.
+- A **soft-deleted** row (`deletedAt`) is invisible to every query through `PrismaService`, and so is everything under a soft-deleted vehicle. `prisma.withDeleted` sees it; raw SQL must check for itself. See ADR-0006.
+- A **revision** is the number the database stamps on every write to a synced table. It is the version `If-Match` checks and the position in the **sync feed** (`GET /sync/changes`). See ADR-0006.
+- A refresh token that has been replaced still works for `JWT_REFRESH_GRACE_SECONDS`, or until its successor is used, whichever is first. Password changes and sign-outs end it at once.
 
 ## Flagged ambiguities
 

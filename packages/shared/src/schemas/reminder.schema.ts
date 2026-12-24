@@ -35,6 +35,8 @@ export const RENEWAL_DOCUMENT_KIND_BY_REMINDER_TYPE: Partial<
 
 export const ReminderCreateSchema = z
   .object({
+    /** Made by a client that saves offline; sending the same create again is safe. */
+    id: z.string().uuid().optional(),
     vehicleId: z.string().trim().min(1),
     title: z.string().trim().min(1).max(120),
     type: z.nativeEnum(ReminderType),
@@ -54,12 +56,15 @@ export const ReminderUpdateSchema = z
   .object({
     title: z.string().trim().min(1).max(120).optional(),
     type: z.nativeEnum(ReminderType).optional(),
-    dueDate: isoDateTimeString.optional(),
-    dueOdometer: z.number().int().nonnegative().optional(),
-    notes: z.string().trim().max(1000).optional(),
+    /** Null takes one away; a reminder must keep a date or an odometer. */
+    dueDate: isoDateTimeString.nullable().optional(),
+    dueOdometer: z.number().int().nonnegative().nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
     /** Null stops it repeating on that dimension. */
     repeatEveryMonths: repeatEveryMonths.nullable().optional(),
     repeatEveryKm: repeatEveryKm.nullable().optional(),
+    /** Marks it done, as of when it was. Never in the future: a later time counts as now. */
+    completedAt: isoDateTimeString.optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one reminder field must be provided for update',
@@ -89,6 +94,8 @@ export const ReminderSchema = z.object({
   repeatEveryKm: repeatEveryKm.optional(),
   createdAt: isoDateTimeString,
   updatedAt: isoDateTimeString,
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
   /**
    * The paper this renewal follows. Present while linked: `dueDate` is then
    * the paper's end date and cannot be set on the reminder itself.

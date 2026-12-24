@@ -35,6 +35,8 @@ export type IssuedSession = {
 export type VerifiedRefresh = {
   user: User;
   sessionId: string;
+  /** Already replaced once, and accepted only because the grace window is open. */
+  isReplay: boolean;
 };
 
 export const EMAIL_VERIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -184,20 +186,26 @@ export class TokenService {
 
   /**
    * Replace a session's refresh token with a fresh one, which is what every
-   * refresh does: the old token stops working at once. Marks the session
+   * refresh does. Marks the session
    * active now, and records the device again when the request says what it
-   * is. Throws when the session is gone (revoked meanwhile).
+   * is. The one it replaces keeps working for the grace window when `replacing`
+   * names it: the answer may never reach a phone on a bad signal. Without it
+   * (a password change) the old token is dead at once. Throws when the session is gone (revoked meanwhile).
    */
   async rotateSession(
     userId: string,
     sessionId: string,
     context: SessionContext = NO_SESSION_CONTEXT,
+    replacing?: { refreshToken: string; isReplay: boolean },
   ): Promise<IssuedSession> {
     const refreshToken = await this.signRefreshToken(userId);
     const { count } = await this.prisma.authSession.updateMany({
       where: { id: sessionId, userId },
       data: {
         refreshTokenHash: this.hash(refreshToken),
+        previousRefreshTokenHash: replacing ? this.hash(replacing.refreshToken) : null,
+        // A replay does not restart the clock, or one old token could be used forever.
+        ...(replacing?.isReplay ? {} : { rotatedAt: new Date() }),
         lastActiveAt: new Date(),
         ...(context.userAgent ? { userAgent: context.userAgent } : {}),
         ...(context.location ? { location: context.location } : {}),
@@ -289,16 +297,32 @@ export class TokenService {
       return null;
     }
 
+    const tokenHash = this.hash(refreshToken);
     const session = await this.prisma.authSession.findUnique({
-      where: { refreshTokenHash: this.hash(refreshToken) },
+      where: { refreshTokenHash: tokenHash },
       select: { id: true, user: true },
     });
+    const replayed = session ? null : await this.findWithinGrace(tokenHash);
+    const found = session ?? replayed;
 
-    if (!session || session.user.id !== payload.sub) {
+    if (!found || found.user.id !== payload.sub) {
       return null;
     }
 
-    return { user: session.user, sessionId: session.id };
+    return { user: found.user, sessionId: found.id, isReplay: replayed !== null };
+  }
+
+  /** The session whose last refresh replaced this token moments ago, if any. */
+  private async findWithinGrace(tokenHash: string) {
+    const graceMs = this.appConfigService.jwtRefreshGraceSeconds * 1000;
+    if (!graceMs) return null;
+    return this.prisma.authSession.findFirst({
+      where: {
+        previousRefreshTokenHash: tokenHash,
+        rotatedAt: { gt: new Date(Date.now() - graceMs) },
+      },
+      select: { id: true, user: true },
+    });
   }
 
   private generate(bytes = 32): string {

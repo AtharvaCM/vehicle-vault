@@ -1,0 +1,331 @@
+import type { Vehicle, VehicleRole } from '@vehicle-vault/shared';
+
+import { migrate, type SqlDatabase } from './database';
+import type { FileStore } from './fileStore';
+import {
+  type FuelEntry,
+  type FuelLogRow,
+  fuelLogShape,
+  type LocalFuelLog,
+  type ServerFuelLog,
+} from './fuelLogRow';
+import { PaperFiles, type ServerFile } from './paperFiles';
+import {
+  type LocalPaper,
+  type PaperEntry,
+  type PaperRow,
+  paperShape,
+  type ServerPaper,
+} from './paperRow';
+import {
+  type LocalReminder,
+  type ReminderEntry,
+  type ReminderRow,
+  reminderShape,
+  type ServerReminder,
+} from './reminderRow';
+import { SyncedTable } from './syncedTable';
+
+export { ACCESS_LOST } from './syncedTable';
+
+export type LocalVehicle = Vehicle & {
+  role: VehicleRole;
+  accessLost: boolean;
+  /** The highest reading known here: the server's, or a fill-up it has not seen. */
+  latestOdometer: number;
+  lastFill: { date: string; price: number } | null;
+  /** Fill-ups, reminders, papers and files not sent yet. */
+  unsentCount: number;
+};
+
+export type ChangesPage = {
+  vehicles: { vehicle: Vehicle; role: VehicleRole }[];
+  fuelLogs: ServerFuelLog[];
+  reminders: ServerReminder[];
+  papers: ServerPaper[];
+  files: ServerFile[];
+  deleted: { fuelLogs: string[]; reminders: string[]; papers: string[]; files: string[] };
+  /** Every vehicle the user can open; any other goes. */
+  vehicleIds: string[];
+  cursor: string;
+  hasMore: boolean;
+};
+
+export type SyncCounts = { unsent: number; needsAttention: number };
+
+type VehicleRow = {
+  id: string;
+  data: string;
+  role: string;
+  access_lost: number;
+  max_odometer: number | null;
+  last_date: string | null;
+  last_price: number | null;
+  unsent: number;
+};
+
+const CURSOR = 'cursor';
+const LAST_SYNCED = 'last_synced_at';
+
+const VEHICLES = `
+  SELECT v.*,
+    (SELECT MAX(odometer) FROM fuel_logs f WHERE f.vehicle_id = v.id AND deleted = 0) AS max_odometer,
+    (SELECT date FROM fuel_logs f WHERE f.vehicle_id = v.id AND deleted = 0
+      ORDER BY date DESC, odometer DESC LIMIT 1) AS last_date,
+    (SELECT price FROM fuel_logs f WHERE f.vehicle_id = v.id AND deleted = 0
+      ORDER BY date DESC, odometer DESC LIMIT 1) AS last_price,
+    (SELECT COUNT(*) FROM fuel_logs f WHERE f.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM reminders r WHERE r.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM papers p WHERE p.vehicle_id = v.id AND dirty = 1)
+      + (SELECT COUNT(*) FROM paper_files f JOIN papers p ON p.id = f.paper_id
+          WHERE p.vehicle_id = v.id AND p.deleted = 0 AND f.dirty = 1) AS unsent
+  FROM vehicles v`;
+
+/**
+ * Everything the app shows, on the phone. Screens read and write only this;
+ * the sync engine carries changes between it and the API.
+ */
+export class LocalStore {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  readonly fuelLogs: SyncedTable<FuelEntry, FuelLogRow>;
+  readonly reminders: SyncedTable<ReminderEntry, ReminderRow>;
+  readonly papers: SyncedTable<PaperEntry, PaperRow>;
+  readonly files: PaperFiles;
+
+  private constructor(
+    private readonly db: SqlDatabase,
+    files: FileStore,
+  ) {
+    const lock = this.write.bind(this);
+    this.fuelLogs = new SyncedTable(db, lock, fuelLogShape, () => this.dropEmptyLostVehicles());
+    this.reminders = new SyncedTable(db, lock, reminderShape, () => this.dropEmptyLostVehicles());
+    this.papers = new SyncedTable(db, lock, paperShape, async (id) => {
+      await this.files.removeOf(id);
+      await this.dropEmptyLostVehicles();
+    });
+    this.files = new PaperFiles(db, lock, this.transaction.bind(this), files);
+  }
+
+  static async open(db: SqlDatabase, files: FileStore): Promise<LocalStore> {
+    await migrate(db);
+    return new LocalStore(db, files);
+  }
+
+  // --- What screens use -----------------------------------------------------
+
+  async listVehicles(): Promise<LocalVehicle[]> {
+    const rows = await this.db.getAllAsync<VehicleRow>(VEHICLES, []);
+    return rows
+      .map(toLocalVehicle)
+      .sort((a, b) => (b.lastFill?.date ?? '').localeCompare(a.lastFill?.date ?? ''));
+  }
+
+  async getVehicle(id: string): Promise<LocalVehicle | null> {
+    const row = await this.db.getFirstAsync<VehicleRow>(`${VEHICLES} WHERE v.id = ?`, [id]);
+    return row && toLocalVehicle(row);
+  }
+
+  listFuelLogs = (vehicleId: string): Promise<LocalFuelLog[]> =>
+    this.fuelLogs.list(vehicleId, 'date DESC, odometer DESC');
+  getFuelLog = (id: string): Promise<LocalFuelLog | null> => this.fuelLogs.get(id);
+  addFuelLog = (id: string, vehicleId: string, entry: FuelEntry) =>
+    this.fuelLogs.add(id, vehicleId, entry);
+  editFuelLog = (id: string, entry: FuelEntry) => this.fuelLogs.edit(id, entry);
+  deleteFuelLog = (id: string) => this.fuelLogs.delete(id);
+  undoChange = (id: string) => this.fuelLogs.undo(id);
+
+  /**
+   * Latest first; `splitPapers` says which of them count now. Here a paper is
+   * unsent, or has an error, when one of its files is or has.
+   */
+  async listPapers(vehicleId: string): Promise<LocalPaper[]> {
+    const papers = await this.papers.list(
+      vehicleId,
+      'COALESCE(end_date, start_date) DESC, rowid DESC',
+    );
+    const files = await this.db.getAllAsync<{ paper_id: string; error: string | null }>(
+      `SELECT f.paper_id, MAX(f.error) AS error FROM paper_files f
+       JOIN papers p ON p.id = f.paper_id
+       WHERE p.vehicle_id = ? AND f.dirty = 1 GROUP BY f.paper_id`,
+      [vehicleId],
+    );
+    const unsent = new Map(files.map((row) => [row.paper_id, row.error]));
+    return papers.map((paper) => ({
+      ...paper,
+      isUnsent: paper.isUnsent || unsent.has(paper.id),
+      error: paper.error ?? unsent.get(paper.id) ?? null,
+    }));
+  }
+
+  listReminders = (vehicleId: string): Promise<LocalReminder[]> =>
+    this.reminders.list(vehicleId, 'completed_at DESC, rowid DESC');
+
+  async counts(): Promise<SyncCounts> {
+    const row = await this.db.getFirstAsync<{ unsent: number; attention: number }>(
+      `SELECT COUNT(*) AS unsent, COALESCE(SUM(needs_user), 0) AS attention FROM (
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL AS needs_user
+           FROM fuel_logs WHERE dirty = 1
+         UNION ALL
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM reminders WHERE dirty = 1
+         UNION ALL
+         SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM papers WHERE dirty = 1
+         UNION ALL
+         SELECT f.error IS NOT NULL FROM paper_files f JOIN papers p ON p.id = f.paper_id
+           WHERE f.dirty = 1 AND p.deleted = 0
+       )`,
+      [],
+    );
+    return { unsent: row?.unsent ?? 0, needsAttention: row?.attention ?? 0 };
+  }
+
+  /** Whether everything unsent is a fill-up, which is worth saying by name. */
+  async onlyFillUpsUnsent(): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ other: number }>(
+      `SELECT (SELECT COUNT(*) FROM reminders WHERE dirty = 1)
+         + (SELECT COUNT(*) FROM papers WHERE dirty = 1)
+         + (SELECT COUNT(*) FROM paper_files WHERE dirty = 1) AS other`,
+      [],
+    );
+    return (row?.other ?? 0) === 0;
+  }
+
+  async lastSyncedAt(): Promise<string | null> {
+    return this.meta(LAST_SYNCED);
+  }
+
+  // --- What the sync engine uses --------------------------------------------
+
+  cursor(): Promise<string | null> {
+    return this.meta(CURSOR);
+  }
+
+  /** Stores a page and its cursor together, so neither can be kept without the other. */
+  applyPage(page: ChangesPage): Promise<void> {
+    return this.transaction(async () => {
+      for (const { vehicle, role } of page.vehicles) {
+        await this.db.runAsync(
+          `INSERT INTO vehicles (id, data, role) VALUES (?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET data = excluded.data, role = excluded.role`,
+          [vehicle.id, JSON.stringify(vehicle), role],
+        );
+      }
+      for (const log of page.fuelLogs) await this.fuelLogs.applyFromServer(log);
+      for (const reminder of page.reminders) await this.reminders.applyFromServer(reminder);
+      for (const paper of page.papers) await this.papers.applyFromServer(paper);
+      for (const file of page.files) await this.files.applyFromServer(file);
+      for (const id of page.deleted.fuelLogs) await this.fuelLogs.remove(id);
+      for (const id of page.deleted.reminders) await this.reminders.remove(id);
+      for (const id of page.deleted.papers) await this.papers.remove(id);
+      for (const id of page.deleted.files) await this.files.remove(id);
+      await this.applyAccess(page.vehicleIds);
+      if (!page.hasMore) await this.files.removeOrphans();
+      await this.setMeta(CURSOR, page.cursor);
+    });
+  }
+
+  markSynced(at: string): Promise<void> {
+    return this.write(() => this.setMeta(LAST_SYNCED, at));
+  }
+
+  /** Forgets what the server said, keeping what it has not been told, before a full resync. */
+  resetForFullSync(): Promise<void> {
+    return this.transaction(async () => {
+      // Contents stay on disk, for `reconcile` to match with the rows the feed brings back.
+      await this.db.runAsync('DELETE FROM paper_files WHERE dirty = 0', []);
+      await this.db.runAsync('DELETE FROM fuel_logs WHERE dirty = 0', []);
+      await this.db.runAsync('DELETE FROM reminders WHERE dirty = 0', []);
+      await this.db.runAsync(
+        `DELETE FROM papers WHERE dirty = 0 AND NOT (${paperShape.keepWhenLost})`,
+        [],
+      );
+      await this.db.runAsync('DELETE FROM meta WHERE key = ?', [CURSOR]);
+    });
+  }
+
+  /** Forgets everything, at sign-out. */
+  async wipe(): Promise<void> {
+    await this.transaction(async () => {
+      for (const table of ['fuel_logs', 'reminders', 'papers', 'paper_files', 'vehicles', 'meta']) {
+        await this.db.runAsync(`DELETE FROM ${table}`, []);
+      }
+    });
+    await this.files.reconcile();
+  }
+
+  // --- Internals --------------------------------------------------------------
+
+  /** Drops vehicles the user can no longer open, except for changes never sent. */
+  private async applyAccess(vehicleIds: string[]) {
+    const open = JSON.stringify(vehicleIds);
+    await this.db.runAsync(
+      'UPDATE vehicles SET access_lost = (id NOT IN (SELECT value FROM json_each(?)))',
+      [open],
+    );
+    await this.fuelLogs.applyAccess(open);
+    await this.reminders.applyAccess(open);
+    await this.papers.applyAccess(open);
+    await this.dropEmptyLostVehicles();
+  }
+
+  private async dropEmptyLostVehicles() {
+    await this.db.runAsync(
+      `DELETE FROM vehicles WHERE access_lost = 1
+         AND id NOT IN (SELECT vehicle_id FROM fuel_logs)
+         AND id NOT IN (SELECT vehicle_id FROM reminders)
+         AND id NOT IN (SELECT vehicle_id FROM papers)`,
+      [],
+    );
+  }
+
+  private async meta(key: string) {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM meta WHERE key = ?',
+      [key],
+    );
+    return row?.value ?? null;
+  }
+
+  private async setMeta(key: string, value: string) {
+    await this.db.runAsync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [key, value]);
+  }
+
+  /**
+   * One write at a time. All of them share a connection, so a fill-up saved
+   * while a page is being applied would otherwise join that transaction, and be
+   * lost with it if it rolled back.
+   */
+  private write<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  private transaction(work: () => Promise<void>): Promise<void> {
+    return this.write(async () => {
+      await this.db.execAsync('BEGIN IMMEDIATE');
+      try {
+        await work();
+        await this.db.execAsync('COMMIT');
+      } catch (error) {
+        await this.db.execAsync('ROLLBACK');
+        throw error;
+      }
+    });
+  }
+}
+
+function toLocalVehicle(row: VehicleRow): LocalVehicle {
+  const vehicle = JSON.parse(row.data) as Vehicle;
+  return {
+    ...vehicle,
+    role: row.role as VehicleRole,
+    accessLost: row.access_lost === 1,
+    latestOdometer: Math.max(vehicle.odometer, row.max_odometer ?? 0),
+    lastFill:
+      row.last_date !== null && row.last_price !== null
+        ? { date: row.last_date, price: row.last_price }
+        : null,
+    unsentCount: row.unsent,
+  };
+}

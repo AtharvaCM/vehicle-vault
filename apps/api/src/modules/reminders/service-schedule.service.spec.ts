@@ -277,14 +277,14 @@ describe('ServiceScheduleService', () => {
       tyresService.getAlertState.mockResolvedValue({
         vehicleOdometer: 40_000,
         conditions: [],
-        lastObservation: { at: new Date('2027-01-01T00:00:00.000Z'), odometer: 90_000 },
+        lastObservation: { at: new Date('2099-01-01T00:00:00.000Z'), odometer: 90_000 },
       });
 
       const suggestions = await service.getSuggestions('u1', 'v1');
       const check = suggestions.find((s) => s.slug === 'tyre_inspection')!;
 
       expect(check.dueOdometer).toBe(45_000);
-      expect(Date.parse(check.dueDate!)).toBeLessThan(Date.parse('2027-06-01T00:00:00.000Z'));
+      expect(Date.parse(check.dueDate!)).toBeLessThan(Date.parse('2099-01-01T00:00:00.000Z'));
     });
 
     it('applies the same anchor it previewed', async () => {

@@ -9,6 +9,7 @@ import {
 import {
   FuelType,
   VehicleCreateRequestSchema,
+  VehicleRole as SharedVehicleRole,
   VehicleType,
   VehicleUpdateSchema,
   type CreateVehicleRequest,
@@ -19,6 +20,8 @@ import {
 
 import type { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { createOnce } from '../../common/sync/create-once';
+import { atRevision, checkingRevision } from '../../common/sync/expected-revision';
 import { SupabaseStorageService } from '../../common/storage/supabase-storage.service';
 import { AuditService } from '../audit/audit.service';
 import { ProductEventsService } from '../product-events/product-events.service';
@@ -63,6 +66,23 @@ export class VehiclesService {
     return vehicles.map(({ members, catalogVariant, ...vehicle }) =>
       this.toVehicle(vehicle, members?.[0]?.role ?? null, bodyTypeOf(catalogVariant)),
     );
+  }
+
+  /** The user's vehicles among `ids`, each with their role on it. */
+  async getVehiclesByIds(userId: string, ids: string[]) {
+    if (ids.length === 0) return [];
+    const vehicles = await this.prisma.vehicle.findMany({
+      where: { id: { in: ids }, members: { some: { userId } } },
+      include: {
+        members: { where: { userId }, select: { role: true }, take: 1 },
+        catalogVariant: CATALOG_BODY_TYPE,
+      },
+    });
+    return vehicles.map(({ members, catalogVariant, ...vehicle }) => ({
+      ...this.toVehicle(vehicle, null, bodyTypeOf(catalogVariant)),
+      revision: vehicle.revision,
+      currentUserRole: members[0]!.role as SharedVehicleRole,
+    }));
   }
 
   async listVehicles(userId: string, query: PaginationQueryDto) {
@@ -150,8 +170,32 @@ export class VehiclesService {
 
   async createVehicle(userId: string, payload: CreateVehicleDto) {
     // Attribution for the product event, not a vehicle column.
-    const { fromCatalogIntent, ...input } = this.validateCreateVehicleInput(payload);
+    const { fromCatalogIntent, id, ...input } = this.validateCreateVehicleInput(payload);
 
+    try {
+      const vehicle = await createOnce({
+        id,
+        find: async (storedId) => {
+          const row = await this.prisma.withDeleted.vehicle.findUnique({
+            where: { id: storedId },
+          });
+          return row && { row, deletedAt: row.deletedAt, isSameRecord: row.userId === userId };
+        },
+        create: () => this.insertVehicle(userId, id, input, fromCatalogIntent),
+      });
+      return this.toVehicle(vehicle, VehicleRole.owner);
+    } catch (error) {
+      this.handleVehicleConstraintError(error);
+      throw error;
+    }
+  }
+
+  private async insertVehicle(
+    userId: string,
+    id: string | undefined,
+    input: Omit<CreateVehicleRequest, 'fromCatalogIntent' | 'id'>,
+    fromCatalogIntent: true | undefined,
+  ) {
     // Auto-link to catalog when caller did not supply catalogVariantId.
     let catalogVariantId: string | null | undefined = input.catalogVariantId;
     let catalogGenerationId: string | null | undefined;
@@ -167,50 +211,49 @@ export class VehiclesService {
       catalogGenerationId = resolved.generationId ?? undefined;
     }
 
-    try {
-      const vehicle = await this.prisma.$transaction(async (tx) => {
-        const created = await tx.vehicle.create({
-          data: {
-            userId,
-            ...input,
-            catalogVariantId,
-            catalogGenerationId,
-            purchaseDate: input.purchaseDate ? new Date(input.purchaseDate) : null,
-            purchasePrice: input.purchasePrice ?? null,
-            purchaseOdometer: input.purchaseOdometer ?? null,
-            engineOilGrade: input.engineOilGrade ?? null,
-            engineOilLitres: input.engineOilLitres ?? null,
-            members: {
-              create: { userId, role: VehicleRole.owner },
-            },
-          },
-        });
-        await this.auditService.track(tx, {
-          actorUserId: userId,
-          ownerUserId: userId,
-          action: AUDIT_ACTIONS.vehicle.created,
-          resourceType: AuditResourceType.vehicle,
-          resourceId: created.id,
-          before: null,
-          after: created as unknown as Record<string, unknown>,
-        });
-        await this.productEvents.record(tx, {
-          name: 'vehicle_created',
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.vehicle.create({
+        data: {
+          ...(id ? { id } : {}),
           userId,
-          vehicleId: created.id,
-          ...(fromCatalogIntent ? { properties: { fromCatalogIntent: true } } : {}),
-        });
-        return created;
+          ...input,
+          catalogVariantId,
+          catalogGenerationId,
+          purchaseDate: input.purchaseDate ? new Date(input.purchaseDate) : null,
+          purchasePrice: input.purchasePrice ?? null,
+          purchaseOdometer: input.purchaseOdometer ?? null,
+          engineOilGrade: input.engineOilGrade ?? null,
+          engineOilLitres: input.engineOilLitres ?? null,
+          members: {
+            create: { userId, role: VehicleRole.owner },
+          },
+        },
       });
-
-      return this.toVehicle(vehicle, VehicleRole.owner);
-    } catch (error) {
-      this.handleVehicleConstraintError(error);
-      throw error;
-    }
+      await this.auditService.track(tx, {
+        actorUserId: userId,
+        ownerUserId: userId,
+        action: AUDIT_ACTIONS.vehicle.created,
+        resourceType: AuditResourceType.vehicle,
+        resourceId: created.id,
+        before: null,
+        after: created as unknown as Record<string, unknown>,
+      });
+      await this.productEvents.record(tx, {
+        name: 'vehicle_created',
+        userId,
+        vehicleId: created.id,
+        ...(fromCatalogIntent ? { properties: { fromCatalogIntent: true } } : {}),
+      });
+      return created;
+    });
   }
 
-  async updateVehicle(userId: string, vehicleId: string, payload: UpdateVehicleDto) {
+  async updateVehicle(
+    userId: string,
+    vehicleId: string,
+    payload: UpdateVehicleDto,
+    expectedRevision?: number,
+  ) {
     const role = await this.access.assert(userId, vehicleId, VehicleRole.editor);
     const before = await this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
     if (!before) {
@@ -247,33 +290,35 @@ export class VehiclesService {
 
     try {
       const { purchaseDate, ...rest } = input;
-      const vehicle = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.vehicle.update({
-          where: { id: vehicleId },
-          data: {
-            ...rest,
-            ...(purchaseDate !== undefined
-              ? { purchaseDate: purchaseDate ? new Date(purchaseDate) : null }
-              : {}),
-            ...(willRelink
-              ? {
-                  catalogVariantId: relinkedVariantId,
-                  catalogGenerationId: relinkedGenerationId,
-                }
-              : {}),
-          },
-        });
-        await this.auditService.track(tx, {
-          actorUserId: userId,
-          ownerUserId: before.userId,
-          action: AUDIT_ACTIONS.vehicle.updated,
-          resourceType: AuditResourceType.vehicle,
-          resourceId: vehicleId,
-          before: before as unknown as Record<string, unknown>,
-          after: updated as unknown as Record<string, unknown>,
-        });
-        return updated;
-      });
+      const vehicle = await checkingRevision(expectedRevision, () =>
+        this.prisma.$transaction(async (tx) => {
+          const updated = await tx.vehicle.update({
+            where: atRevision(vehicleId, expectedRevision),
+            data: {
+              ...rest,
+              ...(purchaseDate !== undefined
+                ? { purchaseDate: purchaseDate ? new Date(purchaseDate) : null }
+                : {}),
+              ...(willRelink
+                ? {
+                    catalogVariantId: relinkedVariantId,
+                    catalogGenerationId: relinkedGenerationId,
+                  }
+                : {}),
+            },
+          });
+          await this.auditService.track(tx, {
+            actorUserId: userId,
+            ownerUserId: before.userId,
+            action: AUDIT_ACTIONS.vehicle.updated,
+            resourceType: AuditResourceType.vehicle,
+            resourceId: vehicleId,
+            before: before as unknown as Record<string, unknown>,
+            after: updated as unknown as Record<string, unknown>,
+          });
+          return updated;
+        }),
+      );
 
       return this.toVehicle(vehicle, role);
     } catch (error) {
@@ -320,59 +365,66 @@ export class VehiclesService {
     return this.toVehicle(vehicle, role);
   }
 
-  async deleteVehicle(userId: string, vehicleId: string) {
+  /**
+   * Soft delete. The vehicle and everything of its own that a phone syncs are
+   * marked, so an offline client is told; what else hangs off it (services,
+   * reminders, tyres, members) stays and is hidden with it by `soft-delete.ts`.
+   * Stored files are really removed, as they always were.
+   */
+  async deleteVehicle(userId: string, vehicleId: string, expectedRevision?: number) {
     await this.access.assertOwner(userId, vehicleId);
 
-    const vehicle = await this.prisma.vehicle.findUnique({
-      where: { id: vehicleId },
-      include: {
-        // Every record, drafts included. This feeds nothing but the storage
-        // cleanup below, and the rows are about to be cascade-deleted whatever
-        // their status — filtering to confirmed would leave a draft's uploaded
-        // receipts orphaned in the bucket with no row left to reach them from.
-        maintenanceRecords: {
-          select: {
-            attachments: {
-              select: { fileName: true },
-            },
-          },
-        },
-        // Every other owner of stored files goes with the vehicle too.
-        insurancePolicies: { select: { attachments: { select: { fileName: true } } } },
-        warranties: { select: { attachments: { select: { fileName: true } } } },
-        loans: { select: { attachments: { select: { fileName: true } } } },
-        complianceDocuments: { select: { attachments: { select: { fileName: true } } } },
-      },
-    });
-
+    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
     if (!vehicle) {
       throw new NotFoundException(`Vehicle ${vehicleId} was not found`);
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.vehicle.delete({ where: { id: vehicleId } });
-      await this.auditService.track(tx, {
-        actorUserId: userId,
-        ownerUserId: vehicle.userId,
-        action: AUDIT_ACTIONS.vehicle.deleted,
-        resourceType: AuditResourceType.vehicle,
-        resourceId: vehicleId,
-        before: vehicle as unknown as Record<string, unknown>,
-        after: null,
-      });
+    // Every owner of stored files, drafts included: a draft's uploaded receipt
+    // would otherwise be left in the bucket with no row left to reach it from.
+    const filesOfVehicle = {
+      OR: [
+        { maintenanceRecord: { vehicleId } },
+        { insurancePolicy: { vehicleId } },
+        { claim: { insurancePolicy: { vehicleId } } },
+        { warranty: { vehicleId } },
+        { complianceDocument: { vehicleId } },
+        { vehicleLoan: { vehicleId } },
+        { accessory: { vehicleId } },
+      ],
+    } satisfies Prisma.AttachmentWhereInput;
+    const files = await this.prisma.attachment.findMany({
+      where: filesOfVehicle,
+      select: { fileName: true },
     });
 
-    const attachmentFileNames = [
-      ...vehicle.maintenanceRecords,
-      ...vehicle.insurancePolicies,
-      ...vehicle.warranties,
-      ...vehicle.loans,
-      ...vehicle.complianceDocuments,
-    ].flatMap((owner) => owner.attachments.map((attachment) => attachment.fileName));
-
-    await Promise.all(
-      attachmentFileNames.map((fileName) => this.storageService.deleteObject(fileName)),
+    const deletedAt = new Date();
+    await checkingRevision(expectedRevision, () =>
+      this.prisma.$transaction(async (tx) => {
+        // Children first: they are found through owners that are still live.
+        await tx.attachment.updateMany({ where: filesOfVehicle, data: { deletedAt } });
+        await tx.fuelLog.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.insurancePolicy.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.warranty.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.complianceDocument.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.vehicleLoan.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.reminder.updateMany({ where: { vehicleId }, data: { deletedAt } });
+        await tx.vehicle.update({
+          where: atRevision(vehicleId, expectedRevision),
+          data: { deletedAt },
+        });
+        await this.auditService.track(tx, {
+          actorUserId: userId,
+          ownerUserId: vehicle.userId,
+          action: AUDIT_ACTIONS.vehicle.deleted,
+          resourceType: AuditResourceType.vehicle,
+          resourceId: vehicleId,
+          before: vehicle as unknown as Record<string, unknown>,
+          after: null,
+        });
+      }),
     );
+
+    await Promise.all(files.map(({ fileName }) => this.storageService.deleteObject(fileName)));
 
     return { id: vehicle.id, deleted: true };
   }
@@ -448,6 +500,7 @@ export class VehiclesService {
       setupPromptDismissedAt: vehicle.setupPromptDismissedAt
         ? new Date(vehicle.setupPromptDismissedAt).toISOString()
         : null,
+      revision: typeof vehicle.revision === 'number' ? vehicle.revision : undefined,
       createdAt: vehicle.createdAt.toISOString(),
       updatedAt: vehicle.updatedAt.toISOString(),
       ...(currentUserRole ? { currentUserRole } : {}),

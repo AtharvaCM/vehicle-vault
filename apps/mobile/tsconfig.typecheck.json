@@ -1,0 +1,9 @@
+{
+  // For `pnpm typecheck` only: reads the shared package from source, so a clean
+  // checkout passes before anything is built. Not in tsconfig.json, whose `paths`
+  // Metro follows as well.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@vehicle-vault/shared": ["../../packages/shared/src/index.ts"] }
+  }
+}

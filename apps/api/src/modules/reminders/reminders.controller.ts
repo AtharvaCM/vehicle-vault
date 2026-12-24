@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import type { AuthUser } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
+import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { successResponse } from '../../common/utils/api-response.util';
 import { VehicleIdParamDto } from '../vehicles/dto/vehicle-id-param.dto';
 import { ApplyServiceScheduleDto } from './dto/apply-service-schedule.dto';
@@ -82,13 +83,20 @@ export class RemindersController {
     @Param() params: ReminderIdParamDto,
     @Body() body: UpdateReminderDto,
     @CurrentUser() user: AuthUser,
+    @ExpectedRevision() expectedRevision?: number,
   ) {
-    return this.remindersService.updateReminder(user.id, params.reminderId, body);
+    return this.remindersService.updateReminder(user.id, params.reminderId, body, expectedRevision);
   }
 
   @Delete('reminders/:reminderId')
-  async deleteReminder(@Param() params: ReminderIdParamDto, @CurrentUser() user: AuthUser) {
-    return successResponse(await this.remindersService.deleteReminder(user.id, params.reminderId));
+  async deleteReminder(
+    @Param() params: ReminderIdParamDto,
+    @CurrentUser() user: AuthUser,
+    @ExpectedRevision() expectedRevision?: number,
+  ) {
+    return successResponse(
+      await this.remindersService.deleteReminder(user.id, params.reminderId, expectedRevision),
+    );
   }
 
   @Patch('reminders/:reminderId/snooze')

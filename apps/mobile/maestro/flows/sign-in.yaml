@@ -1,0 +1,15 @@
+# Sign in, see both vehicles and an earlier fill, then sign out.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- assertVisible: 'Office scooter'
+- tapOn: 'Hyundai Creta.*'
+- assertVisible: '₹3,120'
+- back
+- tapOn: 'Account.*'
+- tapOn: 'Sign out'
+- tapOn:
+    id: 'android:id/button1'
+- extendedWaitUntil:
+    visible: 'Create an account'
+    timeout: 10000

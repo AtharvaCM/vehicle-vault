@@ -20,6 +20,9 @@ export const AttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   url: z.string().trim().min(1),
   uploadedAt: isoDateTimeString,
+  updatedAt: isoDateTimeString.optional(),
+  /** The version `If-Match` checks. Omitted by older API versions. */
+  revision: z.number().int().nonnegative().optional(),
   extraction: AttachmentExtractionSchema.optional(),
 });
 
