@@ -1,4 +1,9 @@
-import { FuelLogSchema, SyncChangesSchema, VehicleDocumentSchema } from '@vehicle-vault/shared';
+import {
+  FuelLogSchema,
+  ReminderSchema,
+  SyncChangesSchema,
+  VehicleDocumentSchema,
+} from '@vehicle-vault/shared';
 import { z } from 'zod';
 
 import { ApiError, OfflineError, SessionExpiredError } from '../api/errors';
@@ -7,13 +12,19 @@ import { type FuelEntry, fromApi } from '../db/fuelLogRow';
 import type { LocalStore } from '../db/localStore';
 import type { PendingFile, ServerFile } from '../db/paperFiles';
 import { type LocalPaperFile, paperBody, type PaperEntry, paperFromApi } from '../db/paperRow';
+import {
+  reminderBody,
+  type ReminderEntry,
+  reminderFromApi,
+  reminderUpdate,
+} from '../db/reminderRow';
 import type { PendingChange, ServerRecord, SyncColumns, SyncedTable } from '../db/syncedTable';
 
 export type SyncOutcome = 'done' | 'offline' | 'signed-out' | 'failed';
 
 /**
- * Papers and files are read one by one, and deletions of anything are let in, so
- * a new kind of paper or record cannot stop an old app from syncing.
+ * Reminders, papers and files are read one by one, and deletions of anything are
+ * let in, so a new kind of paper or record cannot stop an old app from syncing.
  */
 const PageSchema = SyncChangesSchema.pick({
   vehicles: true,
@@ -22,6 +33,7 @@ const PageSchema = SyncChangesSchema.pick({
   cursor: true,
   hasMore: true,
 }).extend({
+  reminders: z.array(z.unknown()),
   documents: z.array(z.unknown()),
   attachments: z.array(z.unknown()),
   deleted: z.array(z.object({ type: z.string(), id: z.string() })),
@@ -46,6 +58,16 @@ const fuelLogRoute: Route<FuelEntry> = {
   path: ({ id }) => `/fuel-logs/${id}`,
   updateBody: fuelLogUpdate,
   read: (answer) => fromApi(FuelLogSchema.parse(answer)),
+};
+
+const reminderRoute: Route<ReminderEntry> = {
+  create: ({ vehicleId, entry }) => ({
+    path: `/vehicles/${vehicleId}/reminders`,
+    body: reminderBody(entry),
+  }),
+  path: ({ id }) => `/reminders/${id}`,
+  updateBody: reminderUpdate,
+  read: (answer) => reminderFromApi(ReminderSchema.parse(answer)),
 };
 
 const documentsOf = (vehicleId: string) => `/vehicles/${vehicleId}/documents`;
@@ -100,6 +122,8 @@ export class SyncEngine {
         this.again = false;
         await this.push(this.store.fuelLogs, fuelLogRoute);
         await this.push(this.store.papers, paperRoute);
+        // After papers, so that a renewal added with its paper finds it there.
+        await this.push(this.store.reminders, reminderRoute);
         await this.pushFiles();
         await this.pull();
         await this.store.markSynced(new Date().toISOString());
@@ -144,9 +168,9 @@ export class SyncEngine {
       const saved = route.read(
         await this.client.call(path, { method: 'POST', body: { id, ...withoutBlanks(body) } }),
       );
-      await table.confirmSaved(change, saved);
+      const isWhole = await table.confirmSaved(change, saved);
       revision = saved.revision;
-      if (!isDeleted) return;
+      if (isWhole && !isDeleted) return;
     }
 
     if (isDeleted) {
@@ -161,7 +185,7 @@ export class SyncEngine {
       body: route.updateBody(change.entry),
       ifMatch: revision,
     });
-    await table.confirmSaved(change, route.read(answer));
+    await table.confirmSaved({ ...change, revision }, route.read(answer));
   }
 
   private async settleRefusal<Entry, Row extends SyncColumns>(
@@ -262,10 +286,12 @@ export class SyncEngine {
           role: currentUserRole,
         })),
         fuelLogs: page.fuelLogs.map(fromApi),
+        reminders: known(ReminderSchema, page.reminders).map(reminderFromApi),
         papers: known(VehicleDocumentSchema, page.documents).map(paperFromApi),
         files: known(FileSchema, page.attachments).flatMap(fileFromApi),
         deleted: {
           fuelLogs: deletedIds(page, 'fuel_log'),
+          reminders: deletedIds(page, 'reminder'),
           papers: deletedIds(page, 'document'),
           files: deletedIds(page, 'attachment'),
         },

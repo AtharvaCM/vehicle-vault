@@ -476,6 +476,13 @@ describe('RemindersService', () => {
       });
     });
 
+    it('clears what the bell said once the date moves, and not for another edit', async () => {
+      await service.updateReminder('user-1', stored.id, { title: 'Flush' });
+      expect(notificationsService.markReadForReminder).not.toHaveBeenCalled();
+      await service.updateReminder('user-1', stored.id, { dueDate: '2026-07-01T00:00:00.000Z' });
+      expect(notificationsService.markReadForReminder).toHaveBeenCalledWith('user-1', stored.id);
+    });
+
     it('marks a deleted reminder, and lets go of its paper and service record', async () => {
       await service.deleteReminder('user-1', stored.id);
       expect(prisma.reminder.update).toHaveBeenCalledWith({

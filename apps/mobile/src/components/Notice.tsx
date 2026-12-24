@@ -4,7 +4,13 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { radius, usePalette } from './theme';
 
-type Props = { tone: 'late' | 'soon'; children: string; actions?: ReactNode };
+type Props = { tone: 'late' | 'soon' | 'info'; children: string; actions?: ReactNode };
+
+const TONES = {
+  late: { ground: 'lateTint', ink: 'late' },
+  soon: { ground: 'soonTint', ink: 'soon' },
+  info: { ground: 'brandTint', ink: 'brand' },
+} as const;
 
 /** Something the user should know, or has to decide. */
 export function Notice({ tone, children, actions }: Props) {
@@ -12,12 +18,9 @@ export function Notice({ tone, children, actions }: Props) {
   return (
     <View
       accessibilityLiveRegion="polite"
-      style={[
-        styles.notice,
-        { backgroundColor: tone === 'late' ? palette.lateTint : palette.soonTint },
-      ]}
+      style={[styles.notice, { backgroundColor: palette[TONES[tone].ground] }]}
     >
-      <Text variant="small" tone={tone}>
+      <Text variant="small" tone={TONES[tone].ink}>
         {children}
       </Text>
       {actions}

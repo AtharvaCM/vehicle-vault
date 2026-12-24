@@ -18,3 +18,19 @@ it('brings a phone on the first version up to date: fill-ups kept, papers asked 
   expect(await db.getAllAsync('SELECT key FROM meta', [])).toEqual([{ key: 'last_synced_at' }]);
   expect(await db.getAllAsync('SELECT * FROM papers', [])).toEqual([]);
 });
+
+it('asks a phone that already has papers for its reminders', async () => {
+  const db = openNodeDatabase();
+  await db.execAsync(MIGRATIONS[0]! + MIGRATIONS[1]!);
+  await db.execAsync('PRAGMA user_version = 2');
+  await db.execAsync(`
+    INSERT INTO papers (id, vehicle_id, kind, details, dirty) VALUES ('p', 'v', 'puc', '{}', 1);
+    INSERT INTO meta VALUES ('cursor', '42');
+  `);
+
+  await migrate(db);
+
+  expect(await db.getAllAsync('SELECT id FROM papers', [])).toHaveLength(1);
+  expect(await db.getAllAsync('SELECT * FROM reminders', [])).toEqual([]);
+  expect(await db.getAllAsync('SELECT key FROM meta', [])).toEqual([]);
+});

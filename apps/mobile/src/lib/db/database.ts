@@ -96,6 +96,33 @@ export const MIGRATIONS = [
   -- The feed has gone past the papers that were there before this version. Start it over.
   DELETE FROM meta WHERE key = 'cursor';
   `,
+  // Reminders. The sync columns mean what they do in fuel_logs.
+  `
+  CREATE TABLE reminders (
+    id TEXT PRIMARY KEY NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    type TEXT NOT NULL,
+    due_date TEXT,
+    due_odometer INTEGER,
+    notes TEXT,
+    repeat_months INTEGER,
+    repeat_km INTEGER,
+    completed_at TEXT,
+    -- The paper whose end date this one is due on.
+    follows_paper_id TEXT,
+    revision INTEGER,
+    dirty INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sent INTEGER NOT NULL DEFAULT 0,
+    edits INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    base TEXT,
+    server_copy TEXT
+  );
+  CREATE INDEX reminders_by_vehicle ON reminders (vehicle_id);
+  DELETE FROM meta WHERE key = 'cursor';
+  `,
 ];
 
 export async function migrate(db: SqlDatabase): Promise<void> {

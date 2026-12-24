@@ -11,10 +11,11 @@ import { Text } from '../components/Text';
 import { usePalette } from '../components/theme';
 import { canEdit } from '../lib/access';
 import type { LocalFuelLog } from '../lib/db/fuelLogRow';
+import { remindersSummary } from '../lib/due';
 import { kilometres, money, quantity, quantityUnit, shortDate, vehicleName } from '../lib/format';
 import { papersSummary } from '../lib/papers';
 import type { RootParams } from '../navigation/types';
-import { useFuelLogs, usePapers, useSync, useVehicle } from '../state/account';
+import { useFuelLogs, usePapers, useReminders, useSync, useVehicle } from '../state/account';
 import { recordStatus } from './recordStatus';
 
 export function VehicleScreen({
@@ -28,8 +29,9 @@ export function VehicleScreen({
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: logs } = useFuelLogs(vehicleId);
   const { data: papers } = usePapers(vehicleId);
+  const { data: reminders } = useReminders(vehicleId);
 
-  if (vehicle === undefined || logs === undefined || papers === undefined) return null;
+  if (!papers || !reminders || !logs || vehicle === undefined) return null;
   if (vehicle === null) {
     return (
       <View style={styles.header}>
@@ -38,8 +40,11 @@ export function VehicleScreen({
     );
   }
 
-  // The garage sends the user here to look at a change; this says it is among the papers.
-  const waiting = papers.find((paper) => paper.serverCopy || paper.error);
+  // The garage sends the user here to look at a change; these say which row it is behind.
+  const isWaiting = (record: { serverCopy: unknown; error: string | null }) =>
+    Boolean(record.serverCopy || record.error);
+  const paper = papers.find(isWaiting);
+  const reminder = reminders.find(isWaiting);
   const isElectric = vehicle.fuelType === FuelType.Electric;
 
   return (
@@ -57,11 +62,16 @@ export function VehicleScreen({
             <Text tone="fg2">{kilometres(vehicle.latestOdometer)}</Text>
             <ListRow
               title="Papers"
-              lines={[
-                papersSummary(papers, vehicle.fuelType),
-                waiting ? recordStatus(waiting) : null,
-              ]}
+              lines={[papersSummary(papers, vehicle.fuelType), paper ? recordStatus(paper) : null]}
               onPress={() => navigation.navigate('Papers', { vehicleId })}
+            />
+            <ListRow
+              title="Reminders"
+              lines={[
+                remindersSummary(reminders, vehicle.latestOdometer),
+                reminder ? recordStatus(reminder) : null,
+              ]}
+              onPress={() => navigation.navigate('Reminders', { vehicleId })}
             />
           </View>
         }

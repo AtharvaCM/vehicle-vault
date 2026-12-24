@@ -1,5 +1,5 @@
-// One account with two vehicles, one of which has been filled up before and has a
-// policy with its PDF.
+// One account with two vehicles, one of which has been filled up before, and has a
+// policy with its PDF and a reminder that repeats.
 const { API_URL, SEED_EMAIL: email, SEED_PASSWORD: password } = process.env;
 
 async function post(path, body, token) {
@@ -48,6 +48,12 @@ await post(
 await post(
   `/fuel-logs/vehicle/${creta.id}`,
   { date: '2026-12-01T00:00:00.000Z', odometer: 12_100, quantity: 30, price: 104, totalCost: 3120 },
+  accessToken,
+);
+
+await post(
+  `/vehicles/${creta.id}/reminders`,
+  { title: 'Engine oil change', type: 'service', dueOdometer: 12_500, repeatEveryKm: 10_000 },
   accessToken,
 );
 

@@ -14,6 +14,7 @@ import { AppState } from 'react-native';
 
 import type { AuthUser } from '@vehicle-vault/shared';
 
+import { clearAlerts, updateAlerts } from '../lib/alerts';
 import { download } from '../lib/api/download';
 import { SessionClient } from '../lib/api/sessionClient';
 import { forgetGoogleAccount } from '../lib/auth/google';
@@ -21,6 +22,7 @@ import { type Session, sessionStore } from '../lib/auth/session';
 import type { LocalStore } from '../lib/db/localStore';
 import type { LocalPaperFile } from '../lib/db/paperRow';
 import { openStore } from '../lib/db/openStore';
+import { upcoming } from '../lib/due';
 import { apiBaseUrl } from '../lib/env';
 import { reportError } from '../lib/sentry';
 import { SyncEngine, type SyncOutcome } from '../lib/sync/syncEngine';
@@ -62,7 +64,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       current.current = null;
       queryClient.clear();
       setState({ status: 'signed-out', account: null, endedMessage });
-      await Promise.all([sessionStore.clear(), clearWidgets()]);
+      await Promise.all([sessionStore.clear(), clearWidgets(), clearAlerts()]);
     },
     [queryClient],
   );
@@ -162,9 +164,23 @@ function SyncProvider({
   const [isSyncing, setIsSyncing] = useState(false);
   const [outcome, setOutcome] = useState<SyncOutcome | null>(null);
 
+  // A sync can outlast the account it was for; what it brought is then nobody's to show.
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (!isHere.current) return;
     await client.invalidateQueries();
-    await updateWidgets(account.store).catch((error: unknown) => reportError('widget', error));
+    if (!isHere.current) return;
+    await Promise.all([
+      updateWidgets(account.store).catch((error: unknown) => reportError('widget', error)),
+      updateAlerts(account.store).catch((error: unknown) => reportError('alerts', error)),
+    ]);
   }, [account, client]);
 
   const sync = useCallback(async () => {
@@ -239,6 +255,18 @@ export const usePaper = (id: string | undefined) =>
   useLocal(['paper', id ?? null], async (store) => (id ? store.papers.get(id) : null));
 export const usePaperFiles = (paperId: string) =>
   useLocal(['paper-files', paperId], (store) => store.files.list(paperId));
+export const useReminders = (vehicleId: string) =>
+  useLocal(['reminders', vehicleId], (store) => store.listReminders(vehicleId));
+export const useReminder = (id: string | undefined) =>
+  useLocal(['reminder', id ?? null], async (store) => (id ? store.reminders.get(id) : null));
+export const useUpcoming = () =>
+  useLocal(['upcoming'], async (store) =>
+    upcoming(
+      await store.listVehicles(),
+      await store.reminders.listAll(),
+      await store.papers.listAll(),
+    ),
+  );
 export const useSyncStatus = () =>
   useLocal(['status'], async (store) => ({
     ...(await store.counts()),

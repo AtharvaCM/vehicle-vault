@@ -1,13 +1,16 @@
+import { randomUUID } from 'node:crypto';
+
 import { FuelType, VehicleRole, VehicleType } from '@vehicle-vault/shared';
 
 import { ApiError, OfflineError } from '../lib/api/errors';
 import type { RequestOptions } from '../lib/api/request';
 
-type Type = 'fuel_log' | 'document' | 'attachment';
+type Type = 'fuel_log' | 'reminder' | 'document' | 'attachment';
 type NewRow = Record<string, unknown> & {
   id: string;
   vehicleId: string;
-  type: Type;
+  /** Which kind of record this is; `type` is a reminder's own. */
+  table: Type;
   deleted?: boolean;
 };
 type Row = NewRow & { revision: number };
@@ -15,6 +18,8 @@ type Fault = 'offline' | 'lost-answer' | ApiError;
 
 export const VEHICLE_ID = '11111111-1111-4111-8111-111111111111';
 const AT = '2026-12-01T00:00:00.000Z';
+/** When the next of a repeating reminder is due, once one is done. */
+export const NEXT_DUE = '2027-12-01T00:00:00.000Z';
 
 /**
  * The API's sync rules in memory: idempotent creates, `If-Match`, tombstones and
@@ -49,13 +54,17 @@ export class FakeServer {
   }
 
   live(type: Type = 'fuel_log') {
-    return [...this.rows.values()].filter((row) => row.type === type && !row.deleted);
+    return [...this.rows.values()].filter((row) => row.table === type && !row.deleted);
   }
 
   /** A paper and its file, added on another device. */
   addPaperElsewhere(paper: Record<string, unknown> & { id: string }, fileId?: string) {
     this.put(paperRow({ kind: 'insurance', ...paper }, VEHICLE_ID));
     if (fileId) this.put(fileRow(fileId, paper.id, VEHICLE_ID, 'policy.pdf', 'application/pdf'));
+  }
+
+  addReminderElsewhere(reminder: Record<string, unknown> & { id: string; title: string }) {
+    this.put({ ...reminderRow(reminder), id: reminder.id, vehicleId: VEHICLE_ID });
   }
 
   private async answer<T>(call: string, work: () => T): Promise<T> {
@@ -73,7 +82,10 @@ export class FakeServer {
     const parts = path.split('/').slice(1);
 
     if (method === 'POST' && parts[0] === 'fuel-logs') {
-      return this.create(options.body, parts[2]!, (input) => ({ ...input, type: 'fuel_log' }));
+      return this.create(options.body, parts[2]!, (input) => ({ ...input, table: 'fuel_log' }));
+    }
+    if (method === 'POST' && parts[2] === 'reminders') {
+      return this.create(options.body, parts[1]!, reminderRow);
     }
     if (method === 'POST' && parts[0] === 'vehicles') {
       return this.create(options.body, parts[1]!, (input) => paperRow(input, parts[1]!));
@@ -96,10 +108,14 @@ export class FakeServer {
       }
       return this.put({ ...row, deleted: true });
     }
-    if (row.type === 'document') {
+    if (row.table === 'document') {
       return this.put({ ...row, ...paperRow({ ...(options.body as Input), id: row.id }, '') });
     }
-    const changes = Object.entries(options.body as object).map(([k, v]) => [k, v ?? undefined]);
+    const body = options.body as { completedAt?: string };
+    if (row.table === 'reminder' && body.completedAt && row.repeatEveryMonths && !row.completedAt) {
+      this.addReminderElsewhere({ id: randomUUID(), title: String(row.title), dueDate: NEXT_DUE });
+    }
+    const changes = Object.entries(body).map(([k, v]) => [k, v ?? undefined]);
     return this.put({ ...row, ...Object.fromEntries(changes) });
   }
 
@@ -111,7 +127,7 @@ export class FakeServer {
     return row;
   }
 
-  private create(body: unknown, vehicleId: string, build: (input: Input) => { type: Type }) {
+  private create(body: unknown, vehicleId: string, build: (input: Input) => { table: Type }) {
     const input = body as Input;
     if (!this.vehicles.has(vehicleId)) throw new ApiError(404, 'Vehicle was not found');
     const stored = this.rows.get(input.id);
@@ -141,7 +157,7 @@ export class FakeServer {
         this.vehicles.has(row.vehicleId) &&
         Math.max(row.revision, this.vehicles.get(row.vehicleId)!.revision) > since,
     );
-    const live = (type: Type) => changed.filter((row) => row.type === type && !row.deleted);
+    const live = (type: Type) => changed.filter((row) => row.table === type && !row.deleted);
     return {
       vehicles: [...this.vehicles]
         .filter(([, { revision }]) => revision > since)
@@ -160,10 +176,11 @@ export class FakeServer {
           currentUserRole: role,
         })),
       fuelLogs: live('fuel_log'),
+      reminders: live('reminder'),
       documents: [...live('document'), ...this.extra.documents],
       attachments: live('attachment'),
       deleted: [
-        ...changed.filter((row) => row.deleted).map(({ type, id }) => ({ type, id })),
+        ...changed.filter((row) => row.deleted).map(({ table, id }) => ({ type: table, id })),
         ...this.extra.deleted,
       ],
       vehicleIds: [...this.vehicles.keys()],
@@ -175,11 +192,21 @@ export class FakeServer {
 
 type Input = Record<string, unknown> & { id: string };
 
+/** A reminder as the API answers with it. */
+const reminderRow = (input: Input) => ({
+  table: 'reminder' as const,
+  type: 'service',
+  status: 'upcoming',
+  createdAt: AT,
+  updatedAt: AT,
+  ...input,
+});
+
 /** A document as the API answers with it, from the input it takes. */
 function paperRow(input: Input, vehicleId: string): NewRow {
   const { id, kind, provider, startDate, endDate, notes, premiumAmount, insuredValue } = input;
   return {
-    type: 'document',
+    table: 'document',
     id,
     vehicleId,
     kind,
@@ -202,7 +229,7 @@ function fileRow(
   mimeType: string,
 ): NewRow {
   return {
-    type: 'attachment',
+    table: 'attachment',
     id,
     vehicleId,
     insurancePolicyId,

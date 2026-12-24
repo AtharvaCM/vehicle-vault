@@ -22,7 +22,8 @@
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "com.google.android.c2dm.permission.RECEIVE"
       ]
     },
     "plugins": [
@@ -59,6 +60,13 @@
           "photosPermission": false,
           "cameraPermission": "Take photos of a vehicle's papers",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0E5C63"
         }
       ],
       "@react-native-community/datetimepicker",

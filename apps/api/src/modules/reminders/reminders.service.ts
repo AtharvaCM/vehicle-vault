@@ -297,7 +297,13 @@ export class RemindersService {
         }
       }),
     );
-    if (doneAt) await this.notificationsService.markReadForReminder(userId, reminderId);
+    // Done or moved, as by a snooze: what the bell says of the old date no longer holds.
+    const isMoved =
+      edited.dueDate?.getTime() !== reminder.dueDate?.getTime() ||
+      edited.dueOdometer !== reminder.dueOdometer;
+    if (doneAt || isMoved) {
+      await this.notificationsService.markReadForReminder(userId, reminderId);
+    }
 
     return this.getReminderById(userId, reminderId);
   }

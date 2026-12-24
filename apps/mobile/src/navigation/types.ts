@@ -1,6 +1,6 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-export type TabParams = { Garage: undefined; Account: undefined };
+export type TabParams = { Garage: undefined; Upcoming: undefined; Account: undefined };
 
 export type RootParams = {
   SignIn: undefined;
@@ -10,6 +10,10 @@ export type RootParams = {
   Paper: { paperId: string };
   /** No paper adds a new one. */
   PaperForm: { vehicleId: string; paperId?: string };
+  Reminders: { vehicleId: string };
+  Reminder: { reminderId: string };
+  /** No reminder adds a new one. */
+  ReminderForm: { vehicleId: string; reminderId?: string };
   /** No vehicle asks which one; a fuel log opens that one to change it. */
   Fuel: { vehicleId?: string; fuelLogId?: string } | undefined;
 };

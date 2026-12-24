@@ -90,6 +90,16 @@ export class SyncedTable<Entry, Row extends SyncColumns = SyncColumns> {
     return rows.map((row) => this.toLocal(row));
   }
 
+  /** Of every vehicle the user can open. */
+  async listAll(): Promise<LocalRecord<Entry>[]> {
+    const rows = await this.db.getAllAsync<Row>(
+      `SELECT * FROM ${this.shape.table} WHERE deleted = 0
+         AND vehicle_id IN (SELECT id FROM vehicles WHERE access_lost = 0)`,
+      [],
+    );
+    return rows.map((row) => this.toLocal(row));
+  }
+
   async get(id: string): Promise<LocalRecord<Entry> | null> {
     const row = await this.row(id);
     return row && row.deleted === 0 ? this.toLocal(row) : null;
@@ -186,19 +196,21 @@ export class SyncedTable<Entry, Row extends SyncColumns = SyncColumns> {
    * The server's answer to a create or an update. If the row was edited while
    * it was on its way, only the version is taken and the edit stays unsent. A
    * repeated create is answered with what was stored the first time, which may
-   * be older than the row, so there the contents are compared too.
+   * be older than the row, so there the contents are compared too. False when
+   * the server still lacks part of this very change, for an update to add.
    */
-  confirmSaved(change: PendingChange<Entry>, saved: ServerRecord<Entry>): Promise<void> {
+  confirmSaved(change: PendingChange<Entry>, saved: ServerRecord<Entry>): Promise<boolean> {
     return this.lock(async () => {
       const row = await this.row(change.id);
-      if (!row) return;
+      if (!row) return true;
       const isCurrent = row.edits === change.edits && row.deleted === 0;
       const wasCreate = change.revision === null;
       if (isCurrent && (!wasCreate || this.shape.isSame(change.entry, saved))) {
         await this.store(saved);
-      } else {
-        await this.rebase(saved);
+        return true;
       }
+      await this.rebase(saved);
+      return !isCurrent;
     });
   }
 

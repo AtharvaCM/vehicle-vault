@@ -1,16 +1,16 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { VehicleDocumentKind } from '@vehicle-vault/shared';
 import { useLayoutEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { Button } from '../components/Button';
+import { Choice } from '../components/Choice';
 import { DateField } from '../components/DateField';
 import { Field } from '../components/Field';
 import { ListRow } from '../components/ListRow';
 import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
-import { radius, usePalette } from '../components/theme';
 import { canEdit } from '../lib/access';
 import type { LocalPaper } from '../lib/db/paperRow';
 import type { LocalVehicle } from '../lib/db/localStore';
@@ -168,7 +168,7 @@ function PaperForm({
 
       {kind === 'warranty' ? (
         <>
-          <TypeChoice value={values.type} onChange={set('type')} />
+          <Choice label="Type" {...warrantyTypes(values.type)} onChange={set('type')} />
           <Field label="Ends at" unit="km" keyboardType="number-pad" {...field('endOdometer')} />
         </>
       ) : kind === 'insurance' ? (
@@ -195,54 +195,16 @@ function PaperForm({
   );
 }
 
-function TypeChoice({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const palette = usePalette();
-  const isKnown = WARRANTY_TYPES.some((type) => type.value.toLowerCase() === value.toLowerCase());
-  // A scan can write a type of its own; it stays a choice.
-  const types = isKnown ? WARRANTY_TYPES : [...WARRANTY_TYPES, { value, label: value }];
-  return (
-    <View style={styles.choice}>
-      <Text variant="label" tone="fg2">
-        Type
-      </Text>
-      <View accessibilityRole="radiogroup" style={styles.types}>
-        {types.map((type) => {
-          const checked = type.value.toLowerCase() === value.toLowerCase();
-          return (
-            <Pressable
-              key={type.value}
-              accessibilityRole="radio"
-              accessibilityState={{ checked }}
-              onPress={() => onChange(type.value)}
-              style={[
-                styles.type,
-                {
-                  backgroundColor: checked ? palette.brandTint : palette.card,
-                  borderColor: checked ? palette.brand : palette.line,
-                },
-              ]}
-            >
-              <Text variant="label" tone={checked ? 'brand' : 'fg'}>
-                {type.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
-  );
+/** The known types, and one a scan wrote of its own, which stays a choice. */
+function warrantyTypes(type: string) {
+  const known = WARRANTY_TYPES.find(({ value }) => value.toLowerCase() === type.toLowerCase());
+  return {
+    value: known?.value ?? type,
+    options: known ? WARRANTY_TYPES : [...WARRANTY_TYPES, { value: type, label: type }],
+  };
 }
 
 const styles = StyleSheet.create({
   vehicle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   name: { flexShrink: 1 },
-  choice: { gap: 4 },
-  types: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  type: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: radius.control,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-  },
 });

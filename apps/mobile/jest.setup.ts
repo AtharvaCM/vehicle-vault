@@ -40,6 +40,19 @@ jest.mock('expo-file-system/legacy', () => ({
   getContentUriAsync: jest.fn(async (uri: string) => uri.replace('file:', 'content:')),
   getInfoAsync: jest.fn(async () => ({ exists: true, size: 1000 })),
 }));
+jest.mock('expo-notifications', () => {
+  const granted = { granted: true, canAskAgain: true };
+  return {
+    AndroidImportance: { DEFAULT: 5 },
+    SchedulableTriggerInputTypes: { DATE: 'date' },
+    getPermissionsAsync: jest.fn(async () => granted),
+    requestPermissionsAsync: jest.fn(async () => granted),
+    setNotificationChannelAsync: jest.fn(async () => null),
+    scheduleNotificationAsync: jest.fn(async () => ''),
+    cancelAllScheduledNotificationsAsync: jest.fn(async () => undefined),
+    dismissAllNotificationsAsync: jest.fn(async () => undefined),
+  };
+});
 jest.mock('expo-intent-launcher', () => ({ startActivityAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-image-picker', () => ({
   requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
