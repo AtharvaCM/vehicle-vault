@@ -1,5 +1,6 @@
-import { MaintenanceCategory, VehicleType } from '@vehicle-vault/shared';
+import { MaintenanceCategory, ReminderType, VehicleType } from '@vehicle-vault/shared';
 
+import type { ReminderEntry } from './db/reminderRow';
 import type { LocalService, ServiceEntry, ServiceItem } from './db/serviceRow';
 import { kilometres, money, shortDate } from './format';
 
@@ -46,6 +47,23 @@ export function serviceOptions(type: VehicleType, chosen: MaintenanceCategory, s
     type === VehicleType.Motorcycle ? [...COMMON, MaintenanceCategory.ChainService] : COMMON;
   const values = showAll ? Object.values(MaintenanceCategory) : [...new Set([...usual, chosen])];
   return values.map((value) => ({ value, label: SERVICE_NAMES[value] }));
+}
+
+/**
+ * The kind of work a reminder asks for, by the web app's rule (service-work.ts):
+ * from the title the API gives one that a service left behind, else from its
+ * type. Null for one that no workshop answers, like a renewal.
+ */
+export function serviceAskedFor({ type, title }: Pick<ReminderEntry, 'type' | 'title'>) {
+  const named = Object.values(MaintenanceCategory).find(
+    (category) =>
+      category !== MaintenanceCategory.Other &&
+      title.toLowerCase() === `${category.replace(/_/g, ' ')} due`,
+  );
+  if (named) return named;
+  if (type === ReminderType.TyreRotation) return MaintenanceCategory.TyreRotation;
+  if (type === ReminderType.Battery) return MaintenanceCategory.Battery;
+  return type === ReminderType.Service ? MaintenanceCategory.PeriodicService : null;
 }
 
 /** "1 Dec 2026 · 12,100 km · ₹2,500" */

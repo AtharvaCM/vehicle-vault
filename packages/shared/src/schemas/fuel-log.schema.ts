@@ -8,6 +8,8 @@ export const FuelLogCreateSchema = z.object({
   totalCost: z.number().positive(),
   /** Whether this fill topped the tank off. Not used by the economy calculation. */
   isFullTank: z.boolean().optional(),
+  /** Of the fuel, as the pump shows it, in kg/m³. */
+  density: z.number().positive().max(2000).optional(),
   paymentMethod: z.string().trim().min(1).max(40).optional(),
   location: z.string().trim().min(1).max(120).optional(),
   notes: z.string().trim().min(1).optional(),

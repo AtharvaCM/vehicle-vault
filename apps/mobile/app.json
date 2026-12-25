@@ -58,7 +58,7 @@
         "expo-image-picker",
         {
           "photosPermission": false,
-          "cameraPermission": "Take photos of a vehicle's papers",
+          "cameraPermission": "Take photos of a vehicle's papers and bills, and of fuel pumps",
           "microphonePermission": false
         }
       ],

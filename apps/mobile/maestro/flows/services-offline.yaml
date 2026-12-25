@@ -32,6 +32,9 @@ appId: app.vehiclevault.mobile
 - inputText: '42150'
 - hideKeyboard
 - tapOn: 'Save'
+# It lands on the new service.
+- assertVisible: 'Take a photo'
+- back
 - assertVisible: 'Battery.*12,150 km.*5,200.*not sent yet.*'
 - setAirplaneMode: disabled
 - extendedWaitUntil:

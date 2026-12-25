@@ -5,7 +5,7 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 ## Language
 
 - **Fill-up**: a fuel log, in the app's words. "Charge" for an electric vehicle.
-- **Service**: a service record (`MaintenanceRecord`): one visit to a workshop, or one job done at home. All of a vehicle's are its **service history**. The lines of its bill, its invoice number and whether it is a draft are shown here but changed only on the web, so they are never sent. Its photos are not on the phone yet.
+- **Service**: a service record (`MaintenanceRecord`): one visit to a workshop, or one job done at home. All of a vehicle's are its **service history**. The lines of its bill, its invoice number and whether it is a draft are shown here but changed only on the web, so they are never sent. Its **files** are photos and PDFs of the bill.
 - **Paper**: a vehicle document: insurance, PUC, road tax, RC or warranty. Its **files** are photos and PDFs.
 - **Current paper**: the one of its kind that counts now, by the API's rule (latest start, then latest end). The rest are **earlier**.
 - **Upcoming**: every open reminder and every current paper that ends, across the garage. A reminder that follows a paper is shown once, as the paper.
@@ -17,9 +17,9 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 
 ## Architecture
 
-- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
+- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. The one thing that needs a signal is reading a photo of a pump (`readPump` in `state/account.tsx`). TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
 - **`SyncedTable`** holds the offline rules once, for fuel logs, reminders, services and papers alike. A new kind of record is a `TableShape` and a `Route`.
-- **Files** never change, so they are only added and deleted (`PaperFiles`). Contents are in the app's private folder, one per account; `reconcile` makes folder and rows agree after each sync. Files of current papers are fetched ahead, those of earlier ones when asked for.
+- **Files** belong to a paper or a service, their owner. They never change, so they are only added and deleted (`Files`). Contents are in the app's private folder, one per account; `reconcile` makes folder and rows agree after each sync. Files of current papers are fetched ahead, those of earlier ones and of services when asked for.
 - **Photos are rewritten** before they are kept: JPEG, 2400 px at most, no location. PDFs go as they are, up to the API's 5 MB.
 - **Sync** is push, then pull (server side: `apps/api/docs/adr/0006-offline-sync.md`). Creates carry a UUID made here, so sending one twice is safe. Updates carry `If-Match`; deletes do not, because a delete wins over an edit made elsewhere.
 - **Sync runs** at start, on return to the app, on reconnect, after a save, and on pull to refresh. Not in the background.
@@ -29,6 +29,8 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 - **Due dates are judged on the phone** (`src/lib/due.ts`) by the API's rules in `reminder-status.ts` and `due-items.ts`. Change them together.
 - **Only the server makes the next of a repeating reminder**, so it appears after the sync that sends the completion, never twice.
 - **Only the server makes a reminder of a service's next due date**, so that too appears after the sync that sends the service.
+- **A photo of a pump is read by the server** (`POST /fuel-logs/scan`, Gemini) and only fills the form in: nothing is saved until the user has checked it, and the photo is kept nowhere. The button goes when the server says it cannot read photos.
+- **A service logged from a reminder** carries its id (`services.reminder_id`) and the server completes the reminder, counting the next from that service. Until then `LocalStore` shows the reminder as done.
 - **Alerts** (`src/lib/alerts.ts`) are set again after each write and sync that changes them, and at each start: a week before and on the day, at 9:00. They need no signal, but know only what the last sync brought. A reminder due only at a reading has none.
 - **Native projects are generated** (`expo prebuild`) and not committed. Change `app.json` or `plugins/`, never `android/`.
 - **A newly synced kind of record** needs a migration that clears the cursor, or phones already past it never receive what was there before.

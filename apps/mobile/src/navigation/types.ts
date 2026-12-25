@@ -16,8 +16,8 @@ export type RootParams = {
   ReminderForm: { vehicleId: string; reminderId?: string };
   Services: { vehicleId: string };
   Service: { serviceId: string };
-  /** No service adds a new one. */
-  ServiceForm: { vehicleId: string; serviceId?: string };
+  /** No service adds a new one, which can be the work a reminder asked for. */
+  ServiceForm: { vehicleId: string; serviceId?: string; reminderId?: string };
   /** No vehicle asks which one; a fuel log opens that one to change it. */
   Fuel: { vehicleId?: string; fuelLogId?: string } | undefined;
 };

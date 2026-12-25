@@ -4,6 +4,7 @@ import type {
   VehicleDocumentKind,
 } from '@vehicle-vault/shared';
 
+import { HAS_UNSENT_FILE } from './files';
 import type { LocalRecord, ServerRecord, SyncColumns, TableShape } from './syncedTable';
 
 /** What only some kinds have. A field the kind lacks is simply not there. */
@@ -28,18 +29,6 @@ export type PaperEntry = {
 
 export type ServerPaper = ServerRecord<PaperEntry>;
 export type LocalPaper = LocalRecord<PaperEntry>;
-
-export type LocalPaperFile = {
-  id: string;
-  paperId: string;
-  name: string;
-  mimeType: string;
-  size: number;
-  isUnsent: boolean;
-  error: string | null;
-  /** Where its contents are on this phone; null while they are only on the server. */
-  uri: string | null;
-};
 
 export type PaperRow = SyncColumns & {
   kind: string;
@@ -144,6 +133,5 @@ export const paperShape: TableShape<PaperEntry, PaperRow> = {
     sameNumber(a.details.premiumAmount, b.details.premiumAmount) &&
     sameNumber(a.details.insuredValue, b.details.insuredValue) &&
     sameNumber(a.details.endOdometer, b.details.endOdometer),
-  // A photo that never got out may exist nowhere else.
-  keepWhenLost: 'id IN (SELECT paper_id FROM paper_files WHERE dirty = 1 AND deleted = 0)',
+  keepWhenLost: HAS_UNSENT_FILE,
 };

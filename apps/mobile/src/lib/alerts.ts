@@ -62,7 +62,7 @@ export const updateAlerts = (store: LocalStore) =>
     const alerts = alertsFor(
       upcoming(
         await store.listVehicles(),
-        await store.reminders.listAll(),
+        await store.listAllReminders(),
         await store.papers.listAll(),
       ),
     );

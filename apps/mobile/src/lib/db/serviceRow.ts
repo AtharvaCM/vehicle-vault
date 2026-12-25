@@ -4,6 +4,7 @@ import {
   MaintenanceRecordStatus,
 } from '@vehicle-vault/shared';
 
+import { HAS_UNSENT_FILE } from './files';
 import type { LocalRecord, ServerRecord, SyncColumns, TableShape } from './syncedTable';
 
 /** One line of the bill. */
@@ -33,6 +34,8 @@ export type ServiceEntry = {
   nextDueDate: string | null;
   nextDueOdometer: number | null;
   details: ServiceDetails;
+  /** The open reminder this was logged for. Sent with the create, which completes it there. */
+  reminderId: string | null;
 };
 
 export type ServerService = ServerRecord<ServiceEntry>;
@@ -48,6 +51,7 @@ export type ServiceRow = SyncColumns & {
   next_due_date: string | null;
   next_due_odometer: number | null;
   details: string;
+  reminder_id: string | null;
 };
 
 export const NO_DETAILS: ServiceDetails = { isDraft: false, invoiceNumber: null, items: [] };
@@ -75,11 +79,18 @@ export function serviceFromApi(record: MaintenanceRecord): ServerService {
         total: item.lineTotal ?? null,
       })),
     },
+    reminderId: null,
   };
 }
 
 /** Nulls and all, so that what is cleared here is cleared there. The bill's lines stay as they are. */
-export function serviceBody({ date, workshop, details: _details, ...entry }: ServiceEntry) {
+export function serviceBody({
+  date,
+  workshop,
+  details: _details,
+  reminderId: _reminderId,
+  ...entry
+}: ServiceEntry) {
   return { ...entry, serviceDate: date, workshopName: workshop };
 }
 
@@ -100,6 +111,7 @@ export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
     'next_due_date',
     'next_due_odometer',
     'details',
+    'reminder_id',
   ],
   params: (entry) => [
     entry.category,
@@ -111,6 +123,7 @@ export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
     entry.nextDueDate,
     entry.nextDueOdometer,
     JSON.stringify(entry.details),
+    entry.reminderId,
   ],
   entryOf: (row) => ({
     category: row.category as MaintenanceCategory,
@@ -122,6 +135,7 @@ export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
     nextDueDate: row.next_due_date,
     nextDueOdometer: row.next_due_odometer,
     details: JSON.parse(row.details) as ServiceDetails,
+    reminderId: row.reminder_id,
   }),
   // Of what can be changed here; the rest is the server's to say.
   isSame: (a, b) =>
@@ -133,4 +147,5 @@ export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
     sameText(a.notes, b.notes) &&
     sameTime(a.nextDueDate, b.nextDueDate) &&
     a.nextDueOdometer === b.nextDueOdometer,
+  keepWhenLost: HAS_UNSENT_FILE,
 };

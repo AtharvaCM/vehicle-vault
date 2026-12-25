@@ -34,8 +34,10 @@ import {
   readFuelForm,
 } from '../lib/fuelForm';
 import { newId } from '../lib/id';
+import { withReading } from '../lib/pumpPhoto';
 import type { RootParams } from '../navigation/types';
-import { useFuelLog, useVehicles } from '../state/account';
+import { useCanReadPump, useFuelLog, useVehicles } from '../state/account';
+import { PumpPhoto } from './PumpPhoto';
 import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'Fuel'>;
@@ -113,6 +115,8 @@ function FuelForm({
   );
   const [errors, setErrors] = useState<FuelFormErrors>({});
   const [showsMore, setShowsMore] = useState(log !== undefined);
+  const canReadPump = useCanReadPump();
+  const beforePhoto = useRef(values);
   const quantityInput = useRef<TextInput>(null);
   const odometerInput = useRef<TextInput>(null);
 
@@ -135,6 +139,7 @@ function FuelForm({
       setErrors(read.errors);
       if (
         read.errors.price ||
+        read.errors.density ||
         read.errors.location ||
         read.errors.paymentMethod ||
         read.errors.notes
@@ -212,6 +217,20 @@ function FuelForm({
         >
           {`Not sent. ${log.error}`}
         </Notice>
+      ) : null}
+
+      {!log && canReadPump ? (
+        <PumpPhoto
+          source={isElectric ? 'charger' : 'pump'}
+          onStart={() => {
+            beforePhoto.current = values;
+          }}
+          onRead={(reading) => {
+            setValues((current) => withReading(current, beforePhoto.current, reading));
+            setErrors({});
+            setShowsMore(true);
+          }}
+        />
       ) : null}
 
       <Field
@@ -292,7 +311,19 @@ function FuelForm({
             onChangeText={set('price')}
             error={errors.price}
             keyboardType="decimal-pad"
+            testID="price"
           />
+          {unit === 'L' ? (
+            <Field
+              label="Density"
+              unit="kg/m³"
+              value={values.density}
+              onChangeText={set('density')}
+              error={errors.density}
+              keyboardType="decimal-pad"
+              testID="density"
+            />
+          ) : null}
           <Field
             label="Station"
             value={values.location}

@@ -11,6 +11,7 @@ describe('the service form', () => {
   it('reads what was typed', () => {
     expect(readServiceForm({ ...filled, workshop: ' City Garage ' })).toEqual({
       entry: {
+        reminderId: null,
         category: MaintenanceCategory.PeriodicService,
         date: TODAY,
         odometer: 12_100,
@@ -50,6 +51,7 @@ describe('the service form', () => {
       notes: 'Red kind',
       nextDueDate: '2028-12-24T00:00:00.000Z',
       nextDueOdometer: 49_000,
+      reminderId: null,
       details: { isDraft: false, invoiceNumber: 'A/1', items: [] },
     };
     expect(readServiceForm(serviceFormFrom(entry), entry)).toEqual({ entry });

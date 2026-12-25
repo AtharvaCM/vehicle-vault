@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -44,6 +45,14 @@ export class UpdateFuelLogDto implements Partial<CreateFuelLogDto> {
   @IsOptional()
   @IsBoolean()
   isFullTank?: boolean;
+
+  /** In kg/m³. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  @Max(2000)
+  density?: number;
 
   @IsOptional()
   @IsString()

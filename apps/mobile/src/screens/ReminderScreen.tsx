@@ -14,6 +14,7 @@ import { dueOf } from '../lib/due';
 import { kilometres, shortDate, vehicleName } from '../lib/format';
 import { PAPER_WORDS } from '../lib/papers';
 import { repeatWords } from '../lib/reminderForm';
+import { serviceAskedFor } from '../lib/services';
 import type { RootParams } from '../navigation/types';
 import { usePaper, useReminder, useVehicle } from '../state/account';
 import { SyncNotice } from './SyncNotice';
@@ -106,6 +107,10 @@ function ReminderView({
 
   const canAct = mayEdit && isOpen && reminder.followsPaperId === null;
 
+  // The server has to know the reminder, as it stands, before a service can answer it.
+  const canLog =
+    canAct && !reminder.error && !reminder.serverCopy && serviceAskedFor(reminder) !== null;
+
   return (
     <Screen
       footer={
@@ -162,6 +167,16 @@ function ReminderView({
         </>
       ) : null}
 
+      {canLog ? (
+        <Button
+          kind="secondary"
+          onPress={() =>
+            navigation.navigate('ServiceForm', { vehicleId: vehicle.id, reminderId: id })
+          }
+        >
+          Log the service
+        </Button>
+      ) : null}
       {canAct ? (
         <View style={styles.snooze}>
           <Button kind="secondary" busy={isSaving} onPress={() => snooze('week')}>

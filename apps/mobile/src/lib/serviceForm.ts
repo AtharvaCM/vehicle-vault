@@ -17,8 +17,11 @@ export type ServiceFormValues = {
 
 export type ServiceFormErrors = Partial<Record<keyof ServiceFormValues, string>>;
 
-export const emptyService = (today: string): ServiceFormValues => ({
-  category: MaintenanceCategory.PeriodicService,
+export const emptyService = (
+  today: string,
+  category?: MaintenanceCategory | null,
+): ServiceFormValues => ({
+  category: category ?? MaintenanceCategory.PeriodicService,
   date: today,
   odometer: '',
   totalCost: '',
@@ -89,6 +92,7 @@ export function readServiceForm(
       date: values.date,
       nextDueDate: values.nextDueDate,
       details: before?.details ?? NO_DETAILS,
+      reminderId: before?.reminderId ?? null,
     },
   };
 }

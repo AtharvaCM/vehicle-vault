@@ -102,7 +102,8 @@ export type VehicleDocumentExtractionDraft = InsurancePolicyExtractionDraft &
   ComplianceExtractionDraft;
 
 /**
- * Draft hydrated into the fuel-log form after a successful receipt scan.
+ * Draft hydrated into the fuel-log form after a scan of a receipt or of the
+ * pump's display.
  * Every field is optional — the model may extract some subset; the user
  * always confirms via the form before persistence.
  */
@@ -111,6 +112,8 @@ export const FuelReceiptExtractionDraftSchema = z.object({
   quantity: z.number().min(0).optional(),
   price: z.number().min(0).optional(),
   totalCost: z.number().min(0).optional(),
+  /** In kg/m³. */
+  density: z.number().min(0).optional(),
   location: z.string().max(200).optional(),
 });
 

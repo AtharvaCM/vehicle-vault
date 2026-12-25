@@ -3,7 +3,7 @@ import { getInfoAsync } from 'expo-file-system/legacy';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
-import type { NewFile } from './db/paperFiles';
+import type { NewFile } from './db/files';
 import { newId } from './id';
 
 /** The API's limit for one file. */
@@ -34,6 +34,11 @@ export async function choosePhotos(name: string): Promise<NewFile[]> {
     selectionLimit: 10,
   });
   return photos(result, name);
+}
+
+/** One photo from the gallery. */
+export async function choosePhoto(name: string): Promise<NewFile[]> {
+  return photos(await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] }), name);
 }
 
 export async function choosePdf(): Promise<NewFile[]> {

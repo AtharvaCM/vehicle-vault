@@ -13,6 +13,8 @@ import { openNodeDatabase } from '../test/nodeDatabase';
 import { ReminderFormScreen } from './ReminderFormScreen';
 import { ReminderScreen } from './ReminderScreen';
 import { RemindersScreen } from './RemindersScreen';
+import { ServiceFormScreen } from './ServiceFormScreen';
+import { ServiceScreen } from './ServiceScreen';
 
 let mockStore: LocalStore;
 const mockClient = new QueryClient({
@@ -27,7 +29,10 @@ jest.mock('../state/account', () => {
     useVehicle: (id: string) => useLocal(['vehicle', id], () => mockStore.getVehicle(id)),
     useReminders: (id: string) => useLocal(['reminders', id], () => mockStore.listReminders(id)),
     useReminder: (id?: string) =>
-      useLocal(['reminder', id], async () => (id ? mockStore.reminders.get(id) : null)),
+      useLocal(['reminder', id], async () => (id ? mockStore.getReminder(id) : null)),
+    useService: (id?: string) =>
+      useLocal(['service', id], async () => (id ? mockStore.services.get(id) : null)),
+    useFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
     usePaper: (id?: string) =>
       useLocal(['paper', id], async () => (id ? mockStore.papers.get(id) : null)),
     useSync: () => ({
@@ -59,6 +64,8 @@ describe('reminders', () => {
             />
             <Stack.Screen name="Reminder" component={ReminderScreen} />
             <Stack.Screen name="ReminderForm" component={ReminderFormScreen} />
+            <Stack.Screen name="ServiceForm" component={ServiceFormScreen} />
+            <Stack.Screen name="Service" component={ServiceScreen} />
           </Stack.Navigator>
         </NavigationContainer>
       </QueryClientProvider>,
@@ -83,6 +90,23 @@ describe('reminders', () => {
     expect(await screen.findByText('Say what it is for')).toBeTruthy();
     expect(screen.getByText('Add a due date or a reading')).toBeTruthy();
     expect((await mockStore.counts()).unsent).toBe(0);
+  });
+
+  it('logs the service it asks for, and is done with that', async () => {
+    await addCoolant();
+    fireEvent.press(screen.getByText('Log the service'));
+    expect(await screen.findByText('Saving this marks “Coolant” as done.')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('odometer'), '12,390');
+    fireEvent.changeText(screen.getByTestId('totalCost'), '850');
+    fireEvent.press(screen.getByText('Save'));
+
+    // It lands on the service, where the photo of the bill goes.
+    expect(await screen.findByText('Take a photo')).toBeTruthy();
+    const [reminder] = await mockStore.listReminders(VEHICLE_ID);
+    expect(reminder!.completedAt).not.toBeNull();
+    expect(await mockStore.listServices(VEHICLE_ID)).toMatchObject([
+      { odometer: 12_390, reminderId: reminder!.id },
+    ]);
   });
 
   it('adds one, snoozes it, and marks it done', async () => {

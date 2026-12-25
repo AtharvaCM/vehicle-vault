@@ -17,6 +17,7 @@ const entry: FuelEntry = {
   price: 104.5,
   totalCost: 2090,
   isFullTank: true,
+  density: null,
   paymentMethod: null,
   location: null,
   notes: 'Highway',

@@ -12,6 +12,7 @@ describe('FuelReceiptExtractionSpec.normalize', () => {
         quantity: 32.5,
         price: 102.5,
         totalCost: 3331.25,
+        density: 748.2,
         location: 'HP Petrol Pump',
       }),
     ).toEqual({
@@ -19,11 +20,12 @@ describe('FuelReceiptExtractionSpec.normalize', () => {
       quantity: 32.5,
       price: 102.5,
       totalCost: 3331.25,
+      density: 748.2,
       location: 'HP Petrol Pump',
     });
   });
 
-  it('drops negative numbers, NaN, and blank strings', () => {
+  it('drops negative numbers, NaN, zeros and blank strings', () => {
     expect(
       spec.normalize({
         date: '   ',
@@ -36,9 +38,39 @@ describe('FuelReceiptExtractionSpec.normalize', () => {
       date: undefined,
       quantity: undefined,
       price: undefined,
-      totalCost: 0,
+      totalCost: undefined,
       location: undefined,
     });
+  });
+
+  it.each([
+    [
+      { quantity: 20, price: 104.5 },
+      { quantity: 20, price: 104.5, totalCost: 2090 },
+    ],
+    [
+      { totalCost: 2090, price: 104.5 },
+      { quantity: 20, price: 104.5, totalCost: 2090 },
+    ],
+    [
+      { totalCost: 2090, quantity: 20 },
+      { quantity: 20, price: 104.5, totalCost: 2090 },
+    ],
+  ])('works out the one of the three that could not be read: %o', (read, sale) => {
+    expect(spec.normalize(read)).toMatchObject(sale);
+  });
+
+  it('leaves three that do not agree as they were read', () => {
+    const read = { totalCost: 2090, quantity: 30, price: 104.5 };
+    expect(spec.normalize(read)).toMatchObject(read);
+  });
+
+  it.each([
+    [0.7482, 748.2],
+    [748.2, 748.2],
+    [104.5, undefined],
+  ])('takes a density of %s as %s kg/m³', (read, density) => {
+    expect(spec.normalize({ density: read }).density).toBe(density);
   });
 
   it('handles null and missing input', () => {

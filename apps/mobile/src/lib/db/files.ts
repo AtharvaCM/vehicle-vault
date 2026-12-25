@@ -3,16 +3,46 @@ import type { VehicleDocumentKind } from '@vehicle-vault/shared';
 import { splitPapers } from '../papers';
 import type { SqlDatabase } from './database';
 import { fileName, type FileStore } from './fileStore';
-import type { LocalPaperFile } from './paperRow';
 import type { Lock } from './syncedTable';
 
 export type NewFile = { id: string; name: string; mimeType: string; size: number; uri: string };
-export type ServerFile = Omit<NewFile, 'uri'> & { paperId: string };
-export type PendingFile = LocalPaperFile & { kind: VehicleDocumentKind; isDeleted: boolean };
+export type ServerFile = Omit<NewFile, 'uri'> & { ownerId: string };
+
+export type LocalFile = {
+  id: string;
+  /** The paper or the service it belongs to. */
+  ownerId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  isUnsent: boolean;
+  error: string | null;
+  /** Where its contents are on this phone; null while they are only on the server. */
+  uri: string | null;
+};
+
+/** `kind` is its paper's; null for a file of a service. */
+export type PendingFile = LocalFile & { kind: VehicleDocumentKind | null; isDeleted: boolean };
+
+/** Everything that can have files. */
+const OWNERS = `(
+  SELECT id, vehicle_id, kind, revision, deleted FROM papers
+  UNION ALL
+  SELECT id, vehicle_id, NULL, revision, deleted FROM services
+)`;
+
+/** Unsent files with the vehicle they are of, leaving out those that go with a deleted owner. */
+export const UNSENT_FILES = `(
+  SELECT f.error, o.vehicle_id FROM files f JOIN ${OWNERS} o ON o.id = f.owner_id
+  WHERE f.dirty = 1 AND o.deleted = 0
+)`;
+
+/** For an owner's table: a photo that never got out may exist nowhere else. */
+export const HAS_UNSENT_FILE = 'id IN (SELECT owner_id FROM files WHERE dirty = 1 AND deleted = 0)';
 
 type FileRow = {
   id: string;
-  paper_id: string;
+  owner_id: string;
   name: string;
   mime_type: string;
   size: number;
@@ -24,10 +54,10 @@ type FileRow = {
 };
 
 /**
- * The photos and PDFs of papers: a row each, and the contents in the file
+ * The photos and PDFs of papers and services: a row each, and the contents in the file
  * store. Simpler than a `SyncedTable`, because a file is never edited.
  */
-export class PaperFiles {
+export class Files {
   constructor(
     private readonly db: SqlDatabase,
     private readonly lock: Lock,
@@ -37,21 +67,21 @@ export class PaperFiles {
 
   // --- What screens use -------------------------------------------------------
 
-  async list(paperId: string): Promise<LocalPaperFile[]> {
+  async list(ownerId: string): Promise<LocalFile[]> {
     const rows = await this.db.getAllAsync<FileRow>(
-      'SELECT * FROM paper_files WHERE paper_id = ? AND deleted = 0 ORDER BY rowid',
-      [paperId],
+      'SELECT * FROM files WHERE owner_id = ? AND deleted = 0 ORDER BY rowid',
+      [ownerId],
     );
     return rows.map((row) => this.toLocal(row));
   }
 
   /** Moves the file in. If either half fails, neither is kept and the original stays. */
-  add(paperId: string, file: NewFile): Promise<void> {
+  add(ownerId: string, file: NewFile): Promise<void> {
     return this.transaction(async () => {
       await this.db.runAsync(
-        `INSERT INTO paper_files (id, paper_id, name, mime_type, size, dirty, saved)
+        `INSERT INTO files (id, owner_id, name, mime_type, size, dirty, saved)
          VALUES (?, ?, ?, ?, ?, 1, 1)`,
-        [file.id, paperId, file.name, file.mimeType, file.size],
+        [file.id, ownerId, file.name, file.mimeType, file.size],
       );
       await this.files.keep(fileName(file.id, file.mimeType), file.uri);
     });
@@ -60,9 +90,9 @@ export class PaperFiles {
   delete(id: string): Promise<void> {
     return this.lock(async () => {
       const row = await this.db.getFirstAsync<FileRow & { access_lost: number | null }>(
-        `SELECT f.*, v.access_lost FROM paper_files f
-         LEFT JOIN papers p ON p.id = f.paper_id
-         LEFT JOIN vehicles v ON v.id = p.vehicle_id
+        `SELECT f.*, v.access_lost FROM files f
+         LEFT JOIN ${OWNERS} o ON o.id = f.owner_id
+         LEFT JOIN vehicles v ON v.id = o.vehicle_id
          WHERE f.id = ?`,
         [id],
       );
@@ -73,7 +103,7 @@ export class PaperFiles {
         await this.remove(id);
       } else {
         await this.db.runAsync(
-          'UPDATE paper_files SET deleted = 1, dirty = 1, error = NULL WHERE id = ?',
+          'UPDATE files SET deleted = 1, dirty = 1, error = NULL WHERE id = ?',
           [id],
         );
       }
@@ -82,13 +112,13 @@ export class PaperFiles {
 
   // --- What the sync engine uses ----------------------------------------------
 
-  /** Files to upload or delete, for papers the server has. */
+  /** Files to upload or delete, for papers and services the server has. */
   async pending(): Promise<PendingFile[]> {
-    const rows = await this.db.getAllAsync<FileRow & { kind: VehicleDocumentKind }>(
-      `SELECT f.*, p.kind FROM paper_files f
-       JOIN papers p ON p.id = f.paper_id JOIN vehicles v ON v.id = p.vehicle_id
+    const rows = await this.db.getAllAsync<FileRow & { kind: VehicleDocumentKind | null }>(
+      `SELECT f.*, o.kind FROM files f
+       JOIN ${OWNERS} o ON o.id = f.owner_id JOIN vehicles v ON v.id = o.vehicle_id
        WHERE f.dirty = 1 AND f.error IS NULL
-         AND p.revision IS NOT NULL AND p.deleted = 0 AND v.access_lost = 0
+         AND o.revision IS NOT NULL AND o.deleted = 0 AND v.access_lost = 0
        ORDER BY f.rowid`,
       [],
     );
@@ -115,18 +145,15 @@ export class PaperFiles {
   /** Holds it back until the user acts. A refused delete is shown again. */
   markRefused(id: string, message: string): Promise<void> {
     return this.lock(async () => {
-      await this.db.runAsync('UPDATE paper_files SET error = ?, deleted = 0 WHERE id = ?', [
-        message,
-        id,
-      ]);
+      await this.db.runAsync('UPDATE files SET error = ?, deleted = 0 WHERE id = ?', [message, id]);
     });
   }
 
   /**
    * Files to bring to this phone before anyone asks: those of the papers that
-   * count now. One that was replaced is fetched when it is opened.
+   * count now. One that was replaced, and the bill of a service, is fetched when it is opened.
    */
-  async toFetch(): Promise<LocalPaperFile[]> {
+  async toFetch(): Promise<LocalFile[]> {
     const papers = await this.db.getAllAsync<{
       id: string;
       vehicleId: string;
@@ -143,24 +170,24 @@ export class PaperFiles {
       (id) => splitPapers(papers.filter(({ vehicleId }) => vehicleId === id)).current,
     );
     const rows = await this.db.getAllAsync<FileRow>(
-      `SELECT * FROM paper_files WHERE saved = 0 AND deleted = 0
-         AND paper_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
+      `SELECT * FROM files WHERE saved = 0 AND deleted = 0
+         AND owner_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
       [JSON.stringify(current.map(({ id }) => id))],
     );
     return rows.map((row) => this.toLocal(row));
   }
 
-  temporaryUri(file: LocalPaperFile): string {
+  temporaryUri(file: LocalFile): string {
     return this.files.temporaryUri(fileName(file.id, file.mimeType));
   }
 
   /** Keeps a finished download, unless the file was deleted while it was on its way. */
-  keepFetched(file: LocalPaperFile, fromUri: string): Promise<void> {
+  keepFetched(file: LocalFile, fromUri: string): Promise<void> {
     return this.lock(async () => {
-      const row = await this.db.getFirstAsync('SELECT id FROM paper_files WHERE id = ?', [file.id]);
+      const row = await this.db.getFirstAsync('SELECT id FROM files WHERE id = ?', [file.id]);
       if (!row) return;
       await this.files.keep(fileName(file.id, file.mimeType), fromUri);
-      await this.db.runAsync('UPDATE paper_files SET saved = 1 WHERE id = ?', [file.id]);
+      await this.db.runAsync('UPDATE files SET saved = 1 WHERE id = ?', [file.id]);
     });
   }
 
@@ -171,12 +198,12 @@ export class PaperFiles {
    */
   reconcile(): Promise<void> {
     return this.lock(async () => {
-      const rows = await this.db.getAllAsync<FileRow>('SELECT * FROM paper_files', []);
+      const rows = await this.db.getAllAsync<FileRow>('SELECT * FROM files', []);
       const kept = new Set(await this.files.names());
       for (const row of rows) {
         const isThere = kept.delete(fileName(row.id, row.mime_type));
         if (isThere === (row.saved === 1)) continue;
-        await this.db.runAsync('UPDATE paper_files SET saved = ? WHERE id = ?', [
+        await this.db.runAsync('UPDATE files SET saved = ? WHERE id = ?', [
           Number(isThere),
           row.id,
         ]);
@@ -189,27 +216,27 @@ export class PaperFiles {
 
   async applyFromServer(file: ServerFile): Promise<void> {
     await this.db.runAsync(
-      `INSERT INTO paper_files (id, paper_id, name, mime_type, size, sent)
+      `INSERT INTO files (id, owner_id, name, mime_type, size, sent)
        VALUES (?, ?, ?, ?, ?, 1)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sent = 1, dirty = deleted,
          error = CASE WHEN deleted = 1 THEN error END`,
-      [file.id, file.paperId, file.name, file.mimeType, file.size],
+      [file.id, file.ownerId, file.name, file.mimeType, file.size],
     );
   }
 
   /** The row only; `reconcile` takes the contents. */
   async remove(id: string): Promise<void> {
-    await this.db.runAsync('DELETE FROM paper_files WHERE id = ?', [id]);
+    await this.db.runAsync('DELETE FROM files WHERE id = ?', [id]);
   }
 
-  async removeOf(paperId: string): Promise<void> {
-    await this.db.runAsync('DELETE FROM paper_files WHERE paper_id = ?', [paperId]);
+  async removeOf(ownerId: string): Promise<void> {
+    await this.db.runAsync('DELETE FROM files WHERE owner_id = ?', [ownerId]);
   }
 
-  /** Files go with their paper. Not while a feed is part way: a file can come before its paper. */
+  /** Files go with their owner. Not while a feed is part way: a file can come before its owner. */
   async removeOrphans(): Promise<void> {
     await this.db.runAsync(
-      'DELETE FROM paper_files WHERE paper_id NOT IN (SELECT id FROM papers)',
+      `DELETE FROM files WHERE owner_id NOT IN (SELECT id FROM ${OWNERS})`,
       [],
     );
   }
@@ -218,14 +245,14 @@ export class PaperFiles {
 
   private set(id: string, assignment: string): Promise<void> {
     return this.lock(async () => {
-      await this.db.runAsync(`UPDATE paper_files SET ${assignment} WHERE id = ?`, [id]);
+      await this.db.runAsync(`UPDATE files SET ${assignment} WHERE id = ?`, [id]);
     });
   }
 
-  private toLocal(row: FileRow): LocalPaperFile {
+  private toLocal(row: FileRow): LocalFile {
     return {
       id: row.id,
-      paperId: row.paper_id,
+      ownerId: row.owner_id,
       name: row.name,
       mimeType: row.mime_type,
       size: row.size,

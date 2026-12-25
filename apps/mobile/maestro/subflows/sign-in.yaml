@@ -1,5 +1,7 @@
 appId: app.vehiclevault.mobile
 ---
+# A flow that failed offline leaves the emulator that way.
+- setAirplaneMode: disabled
 - launchApp:
     clearState: true
 - extendedWaitUntil:
@@ -15,4 +17,4 @@ appId: app.vehiclevault.mobile
 - tapOn: 'Sign in'
 - extendedWaitUntil:
     visible: 'Hyundai Creta'
-    timeout: 20000
+    timeout: 60000

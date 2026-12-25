@@ -6,11 +6,13 @@ import { Button } from '../components/Button';
 import { Choice } from '../components/Choice';
 import { DateField } from '../components/DateField';
 import { Field } from '../components/Field';
+import { Notice } from '../components/Notice';
 import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { canEdit } from '../lib/access';
 import type { LocalVehicle } from '../lib/db/localStore';
+import type { LocalReminder } from '../lib/db/reminderRow';
 import type { LocalService } from '../lib/db/serviceRow';
 import { dayAsUtc, kilometres, vehicleName } from '../lib/format';
 import { newId } from '../lib/id';
@@ -21,21 +23,22 @@ import {
   serviceFormFrom,
   type ServiceFormValues,
 } from '../lib/serviceForm';
-import { serviceOptions } from '../lib/services';
+import { serviceAskedFor, serviceOptions } from '../lib/services';
 import type { RootParams } from '../navigation/types';
-import { useService, useVehicle } from '../state/account';
+import { useReminder, useService, useVehicle } from '../state/account';
 import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'ServiceForm'>;
 
 export function ServiceFormScreen({ route, navigation }: Props) {
-  const { vehicleId, serviceId } = route.params;
+  const { vehicleId, serviceId, reminderId } = route.params;
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: service } = useService(serviceId);
+  const { data: reminder } = useReminder(reminderId);
   const title = serviceId ? 'Edit service' : 'Add a service';
   useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
 
-  if (vehicle === undefined || service === undefined) return null;
+  if (vehicle === undefined || service === undefined || reminder === undefined) return null;
   if (!vehicle || !canEdit(vehicle) || (serviceId && !service)) {
     return (
       <Screen>
@@ -47,21 +50,33 @@ export function ServiceFormScreen({ route, navigation }: Props) {
       </Screen>
     );
   }
-  return <ServiceForm vehicle={vehicle} service={service ?? undefined} navigation={navigation} />;
+  return (
+    <ServiceForm
+      vehicle={vehicle}
+      service={service ?? undefined}
+      reminder={reminder ?? undefined}
+      navigation={navigation}
+    />
+  );
 }
 
 function ServiceForm({
   vehicle,
   service,
+  reminder,
   navigation,
 }: {
   vehicle: LocalVehicle;
   service?: LocalService;
+  /** What this service is done for. */
+  reminder?: LocalReminder;
   navigation: Props['navigation'];
 }) {
   const { isSaving, save } = useSave();
   const [values, setValues] = useState<ServiceFormValues>(() =>
-    service ? serviceFormFrom(service) : emptyService(dayAsUtc(new Date())),
+    service
+      ? serviceFormFrom(service)
+      : emptyService(dayAsUtc(new Date()), reminder && serviceAskedFor(reminder)),
   );
   const [errors, setErrors] = useState<ServiceFormErrors>({});
   const [showAll, setShowAll] = useState(false);
@@ -83,12 +98,18 @@ function ServiceForm({
   const submit = () => {
     const read = readServiceForm(values, service);
     if ('errors' in read) return setErrors(read.errors);
+    if (service) {
+      return void save(
+        (store) => store.services.edit(service.id, read.entry),
+        () => navigation.goBack(),
+      );
+    }
+    const id = newId();
+    const reminderId = reminder?.completedAt === null ? reminder.id : null;
+    // On to the service itself, which is where the photo of its bill is added.
     return void save(
-      (store) =>
-        service
-          ? store.services.edit(service.id, read.entry)
-          : store.services.add(newId(), vehicle.id, read.entry),
-      () => navigation.goBack(),
+      (store) => store.services.add(id, vehicle.id, { ...read.entry, reminderId }),
+      () => navigation.replace('Service', { serviceId: id }),
     );
   };
 
@@ -106,6 +127,10 @@ function ServiceForm({
         </Text>
         <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
       </View>
+
+      {reminder?.completedAt === null ? (
+        <Notice tone="info">{`Saving this marks “${reminder.title}” as done.`}</Notice>
+      ) : null}
 
       <Choice
         label="What was done"

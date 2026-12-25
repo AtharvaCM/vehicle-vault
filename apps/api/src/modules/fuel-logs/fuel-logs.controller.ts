@@ -19,6 +19,7 @@ import { CurrentUser } from '../../common/auth/decorators/current-user.decorator
 import { JwtAuthGuard } from '../../common/auth/guards/jwt-auth.guard';
 import { ExpectedRevision } from '../../common/sync/expected-revision';
 import { UuidRouteParamPipe } from '../../common/pipes/uuid-route-param.pipe';
+import { attachmentFileFilter } from '../attachments/utils/attachment-upload.util';
 import { ExtractionService } from '../extraction/extraction.service';
 import { BulkCreateFuelLogDto } from './dto/bulk-create-fuel-log.dto';
 import { CreateFuelLogDto } from './dto/create-fuel-log.dto';
@@ -26,6 +27,8 @@ import { UpdateFuelLogDto } from './dto/update-fuel-log.dto';
 import { FuelLogsService } from './fuel-logs.service';
 
 const FUEL_EXTRACTION_KIND = 'fuel_receipt';
+/** Larger than an attachment may be: it is read and dropped, and a browser sends it unresized. */
+const SCAN_MAX_BYTES = 12 * 1024 * 1024;
 
 @Controller('fuel-logs')
 @UseGuards(JwtAuthGuard)
@@ -36,7 +39,12 @@ export class FuelLogsController {
   ) {}
 
   @Post('scan')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: SCAN_MAX_BYTES, files: 1 },
+      fileFilter: attachmentFileFilter,
+    }),
+  )
   async scanReceipt(@UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) {
       throw new BadRequestException('A "file" multipart field is required.');

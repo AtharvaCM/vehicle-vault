@@ -19,11 +19,13 @@ import { download } from '../lib/api/download';
 import { SessionClient } from '../lib/api/sessionClient';
 import { forgetGoogleAccount } from '../lib/auth/google';
 import { type Session, sessionStore } from '../lib/auth/session';
+import type { LocalFile, NewFile } from '../lib/db/files';
 import type { LocalStore } from '../lib/db/localStore';
-import type { LocalPaperFile } from '../lib/db/paperRow';
 import { openStore } from '../lib/db/openStore';
 import { upcoming } from '../lib/due';
 import { apiBaseUrl } from '../lib/env';
+import { dayAsUtc } from '../lib/format';
+import { type PumpReading, readingFrom } from '../lib/pumpPhoto';
 import { reportError } from '../lib/sentry';
 import { SyncEngine, type SyncOutcome } from '../lib/sync/syncEngine';
 import { clearWidgets, updateWidgets } from '../widget/widgetData';
@@ -146,8 +148,10 @@ type SyncState = {
   sync: () => Promise<void>;
   /** Runs a change to the store, shows it at once, and sends it when it can. */
   change: (work: (store: LocalStore) => Promise<void>) => Promise<void>;
-  /** Brings a file of a paper to this phone now. */
-  fetchFile: (file: LocalPaperFile) => Promise<void>;
+  /** Brings a file to this phone now. */
+  fetchFile: (file: LocalFile) => Promise<void>;
+  /** Has the server read a photo of a pump. Null if it shows no fill-up. */
+  readPump: (photo: NewFile) => Promise<PumpReading | null>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -202,11 +206,23 @@ function SyncProvider({
   );
 
   const fetchFile = useCallback(
-    async (file: LocalPaperFile) => {
+    async (file: LocalFile) => {
       await account.engine.fetchFile(file);
       await refresh();
     },
     [account, refresh],
+  );
+
+  const readPump = useCallback(
+    async ({ uri, name, mimeType: type }: NewFile) => {
+      const answer = await account.client.call('/fuel-logs/scan', {
+        method: 'POST',
+        file: { uri, name, type },
+        fileField: 'file',
+      });
+      return readingFrom(answer, dayAsUtc(new Date()));
+    },
+    [account],
   );
 
   useEffect(() => {
@@ -225,8 +241,8 @@ function SyncProvider({
   }, [sync]);
 
   const value = useMemo(
-    () => ({ account, isSyncing, outcome, sync, change, fetchFile }),
-    [account, isSyncing, outcome, sync, change, fetchFile],
+    () => ({ account, isSyncing, outcome, sync, change, fetchFile, readPump }),
+    [account, isSyncing, outcome, sync, change, fetchFile, readPump],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
@@ -253,21 +269,31 @@ export const usePapers = (vehicleId: string) =>
   useLocal(['papers', vehicleId], (store) => store.listPapers(vehicleId));
 export const usePaper = (id: string | undefined) =>
   useLocal(['paper', id ?? null], async (store) => (id ? store.papers.get(id) : null));
-export const usePaperFiles = (paperId: string) =>
-  useLocal(['paper-files', paperId], (store) => store.files.list(paperId));
+/** Of a paper or a service. */
+export const useFiles = (ownerId: string) =>
+  useLocal(['files', ownerId], (store) => store.files.list(ownerId));
 export const useReminders = (vehicleId: string) =>
   useLocal(['reminders', vehicleId], (store) => store.listReminders(vehicleId));
 export const useReminder = (id: string | undefined) =>
-  useLocal(['reminder', id ?? null], async (store) => (id ? store.reminders.get(id) : null));
+  useLocal(['reminder', id ?? null], async (store) => (id ? store.getReminder(id) : null));
 export const useServices = (vehicleId: string) =>
   useLocal(['services', vehicleId], (store) => store.listServices(vehicleId));
 export const useService = (id: string | undefined) =>
   useLocal(['service', id ?? null], async (store) => (id ? store.services.get(id) : null));
+/** Whether to offer it: yes, unless the server says it cannot. */
+export function useCanReadPump(): boolean {
+  const { account } = useSync();
+  const { data } = useQuery({
+    queryKey: [account.user.id, 'can-read-pump'],
+    queryFn: () => account.client.call('/fuel-logs/scan/status'),
+  });
+  return (data as { available?: boolean } | undefined)?.available !== false;
+}
 export const useUpcoming = () =>
   useLocal(['upcoming'], async (store) =>
     upcoming(
       await store.listVehicles(),
-      await store.reminders.listAll(),
+      await store.listAllReminders(),
       await store.papers.listAll(),
     ),
   );
