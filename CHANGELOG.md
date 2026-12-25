@@ -1,3 +1,11 @@
+# [1.126.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.125.0...v1.126.0) (2026-12-25)
+
+
+### Features
+
+* **api:** read fuel pump photos, density included ([66bd924](https://github.com/AtharvaCM/vehicle-vault/commit/66bd9244928f9d631216b0775d5f5f0b2a53588f))
+* **mobile:** fill the fuel form from a photo of the pump ([1d14f8c](https://github.com/AtharvaCM/vehicle-vault/commit/1d14f8c30c61632a239f79e805a462f4d079b4bc))
+
 # [1.125.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.124.0...v1.125.0) (2026-12-24)
 
 
