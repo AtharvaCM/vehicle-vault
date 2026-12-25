@@ -11,7 +11,9 @@ import { Text } from '../components/Text';
 import { usePalette } from '../components/theme';
 import { canEdit } from '../lib/access';
 import type { LocalFuelLog } from '../lib/db/fuelLogRow';
+import { costs, costsSummary } from '../lib/costs';
 import { remindersSummary } from '../lib/due';
+import { economyOf, economyWords } from '../lib/economy';
 import { kilometres, money, quantity, quantityUnit, shortDate, vehicleName } from '../lib/format';
 import { papersSummary } from '../lib/papers';
 import { servicesSummary } from '../lib/services';
@@ -24,7 +26,7 @@ import {
   useSync,
   useVehicle,
 } from '../state/account';
-import { recordStatus } from './recordStatus';
+import { recordStatus, UNSENT } from './recordStatus';
 
 export function VehicleScreen({
   route,
@@ -55,6 +57,7 @@ export function VehicleScreen({
   const paper = papers.find(isWaiting);
   const reminder = reminders.find(isWaiting);
   const service = services.find(isWaiting);
+  const economy = economyOf(logs);
   const isElectric = vehicle.fuelType === FuelType.Electric;
 
   return (
@@ -69,7 +72,18 @@ export function VehicleScreen({
               {vehicleName(vehicle)}
             </Text>
             <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
-            <Text tone="fg2">{kilometres(vehicle.latestOdometer)}</Text>
+            {canEdit(vehicle) ? (
+              <ListRow
+                title="Odometer"
+                lines={[
+                  { words: kilometres(vehicle.latestOdometer), tone: 'fg2' },
+                  vehicle.isOdometerUnsent ? { words: UNSENT, tone: 'fg3' } : null,
+                ]}
+                onPress={() => navigation.navigate('Odometer', { vehicleId })}
+              />
+            ) : (
+              <Text tone="fg2">{kilometres(vehicle.latestOdometer)}</Text>
+            )}
             <ListRow
               title="Papers"
               lines={[papersSummary(papers, vehicle.fuelType), paper ? recordStatus(paper) : null]}
@@ -88,6 +102,19 @@ export function VehicleScreen({
               lines={[servicesSummary(services), service ? recordStatus(service) : null]}
               onPress={() => navigation.navigate('Services', { vehicleId })}
             />
+            <ListRow
+              title="Costs"
+              lines={[
+                {
+                  words: costsSummary(costs({ fuelLogs: logs, services, papers }, new Date())),
+                  tone: 'fg2',
+                },
+                economy.overall === null
+                  ? null
+                  : { words: economyWords(economy.overall, vehicle.fuelType), tone: 'fg2' },
+              ]}
+              onPress={() => navigation.navigate('VehicleCosts', { vehicleId })}
+            />
           </View>
         }
         ListEmptyComponent={
@@ -98,6 +125,7 @@ export function VehicleScreen({
         renderItem={({ item }) => (
           <FuelRow
             log={item}
+            economy={economy.byLog.get(item.id)}
             fuelType={vehicle.fuelType}
             // One that was never sent can still be opened, to throw it away.
             onPress={
@@ -133,10 +161,13 @@ export function VehicleScreen({
 
 function FuelRow({
   log,
+  economy,
   fuelType,
   onPress,
 }: {
   log: LocalFuelLog;
+  /** Since the last full tank, if this fill can tell. */
+  economy?: number;
   fuelType: FuelType;
   onPress?: () => void;
 }) {
@@ -167,6 +198,11 @@ function FuelRow({
           {kilometres(log.odometer)}
         </Text>
       </View>
+      {economy === undefined ? null : (
+        <Text variant="small" tone="fg3">
+          {economyWords(economy, fuelType)}
+        </Text>
+      )}
       {status ? (
         <Text variant="small" tone={status.tone}>
           {status.words}

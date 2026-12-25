@@ -14,8 +14,11 @@ import { Icon } from '../components/Icon';
 import { fonts, useIsDark, usePalette } from '../components/theme';
 import { onAlertTapped, openedAlertUrl } from '../lib/alerts';
 import { AccountScreen } from '../screens/AccountScreen';
+import { AddVehicleScreen } from '../screens/AddVehicleScreen';
+import { CostsScreen, VehicleCostsScreen } from '../screens/CostsScreen';
 import { FuelScreen } from '../screens/FuelScreen';
 import { GarageScreen } from '../screens/GarageScreen';
+import { OdometerScreen } from '../screens/OdometerScreen';
 import { PaperFormScreen } from '../screens/PaperFormScreen';
 import { PaperScreen } from '../screens/PaperScreen';
 import { PapersScreen } from '../screens/PapersScreen';
@@ -40,7 +43,7 @@ const linking: LinkingOptions<RootParams> = {
     // Under a form opened from the widget, so that Back lands in the app.
     initialRouteName: 'Tabs',
     screens: {
-      Tabs: { screens: { Garage: '', Upcoming: 'upcoming', Account: 'account' } },
+      Tabs: { screens: { Garage: '', Upcoming: 'upcoming', Costs: 'costs', Account: 'account' } },
       Fuel: 'fuel/new',
       Paper: 'paper/:paperId',
       Reminder: 'reminder/:reminderId',
@@ -92,6 +95,21 @@ export function Navigation() {
           <>
             <Stack.Screen name="Tabs" component={TabScreens} options={{ headerShown: false }} />
             <Stack.Screen name="Vehicle" component={VehicleScreen} options={{ title: '' }} />
+            <Stack.Screen
+              name="AddVehicle"
+              component={AddVehicleScreen}
+              options={{ title: 'Add a vehicle' }}
+            />
+            <Stack.Screen
+              name="Odometer"
+              component={OdometerScreen}
+              options={{ title: 'Update odometer' }}
+            />
+            <Stack.Screen
+              name="VehicleCosts"
+              component={VehicleCostsScreen}
+              options={{ title: '' }}
+            />
             <Stack.Screen name="Papers" component={PapersScreen} options={{ title: '' }} />
             <Stack.Screen name="Paper" component={PaperScreen} options={{ title: '' }} />
             <Stack.Screen name="PaperForm" component={PaperFormScreen} options={{ title: '' }} />
@@ -137,6 +155,11 @@ function TabScreens() {
         name="Upcoming"
         component={UpcomingScreen}
         options={{ tabBarIcon: ({ color }) => <Icon name="calendar" color={color} /> }}
+      />
+      <Tabs.Screen
+        name="Costs"
+        component={CostsScreen}
+        options={{ tabBarIcon: ({ color }) => <Icon name="rupee" color={color} /> }}
       />
       <Tabs.Screen
         name="Account"

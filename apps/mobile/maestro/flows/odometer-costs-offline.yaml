@@ -1,0 +1,41 @@
+# With no signal: a new reading is saved, a lower one is refused, and the costs
+# are there. When the signal is back the reading goes out.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- takeScreenshot: vehicle-page
+- tapOn: 'Odometer.*'
+- tapOn:
+    id: 'odometer'
+- inputText: '900'
+- hideKeyboard
+- tapOn: 'Save'
+- assertVisible: 'It already reads .*'
+- tapOn:
+    id: 'odometer'
+- eraseText
+- inputText: '12400'
+- hideKeyboard
+- tapOn: 'Save'
+- assertVisible: 'Odometer.*12,400 km.*not sent yet.*'
+- tapOn: 'Costs.*in the last 12 months.*'
+- assertVisible: 'Economy'
+- assertVisible: 'By month'
+- takeScreenshot: vehicle-costs
+- back
+- back
+- tapOn: 'Costs.*'
+- assertVisible: 'By vehicle'
+- takeScreenshot: costs
+- tapOn: 'Garage.*'
+- setAirplaneMode: disabled
+- tapOn: 'Hyundai Creta.*'
+- extendedWaitUntil:
+    notVisible: '.*not sent yet.*'
+    timeout: 60000
+- assertVisible: 'Odometer.*12,400 km.*'

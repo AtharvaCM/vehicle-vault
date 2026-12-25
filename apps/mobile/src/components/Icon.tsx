@@ -7,6 +7,7 @@ const PATHS = {
   user: 'M8 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2',
   calendar:
     'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M16 3v4M8 3v4M4 11h16',
+  rupee: 'M18 5H7h3a4 4 0 0 1 0 8H7l6 6M7 9h11',
 } as const;
 
 type Props = { name: keyof typeof PATHS; color: string; size?: number };

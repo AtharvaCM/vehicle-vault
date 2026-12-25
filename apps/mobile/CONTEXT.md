@@ -1,6 +1,6 @@
 # Mobile
 
-Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service history, reminders and papers, usable with no signal, and a home screen widget for logging a fill-up. Android only: there is no iOS project.
+Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service history, reminders, papers and costs, usable with no signal, and a home screen widget for logging a fill-up. Android only: there is no iOS project.
 
 ## Language
 
@@ -17,7 +17,7 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 
 ## Architecture
 
-- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. The one thing that needs a signal is reading a photo of a pump (`readPump` in `state/account.tsx`). TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
+- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. Two things need a signal, both in `state/account.tsx`: reading a photo of a pump (`readPump`), and adding a vehicle (`addVehicle`, with the catalog's makes and models from `useCatalog`). TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
 - **`SyncedTable`** holds the offline rules once, for fuel logs, reminders, services and papers alike. A new kind of record is a `TableShape` and a `Route`.
 - **Files** belong to a paper or a service, their owner. They never change, so they are only added and deleted (`Files`). Contents are in the app's private folder, one per account; `reconcile` makes folder and rows agree after each sync. Files of current papers are fetched ahead, those of earlier ones and of services when asked for.
 - **Photos are rewritten** before they are kept: JPEG, 2400 px at most, no location. PDFs go as they are, up to the API's 5 MB.
@@ -31,6 +31,8 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 - **Only the server makes a reminder of a service's next due date**, so that too appears after the sync that sends the service.
 - **A photo of a pump is read by the server** (`POST /fuel-logs/scan`, Gemini) and only fills the form in: nothing is saved until the user has checked it, and the photo is kept nowhere. The button goes when the server says it cannot read photos.
 - **A service logged from a reminder** carries its id (`services.reminder_id`) and the server completes the reminder, counting the next from that service. Until then `LocalStore` shows the reminder as done.
+- **A reading entered by itself** waits in `vehicles.new_odometer`, apart from the server's copy in `data`, which the feed overwrites. It only ever moves the odometer on: one the server refuses is out of date, so it is dropped, not shown as refused.
+- **Costs and economy are worked out on the phone** (`src/lib/costs.ts`, `economy.ts`) by the API's rules in `analytics.service.ts` and `fuel-economy.ts`. Change them together. Costs cover fuel, services and insurance premiums only: accessories, claims and loans are not synced, and the screen says so.
 - **Alerts** (`src/lib/alerts.ts`) are set again after each write and sync that changes them, and at each start: a week before and on the day, at 9:00. They need no signal, but know only what the last sync brought. A reminder due only at a reading has none.
 - **Native projects are generated** (`expo prebuild`) and not committed. Change `app.json` or `plugins/`, never `android/`.
 - **A newly synced kind of record** needs a migration that clears the cursor, or phones already past it never receive what was there before.

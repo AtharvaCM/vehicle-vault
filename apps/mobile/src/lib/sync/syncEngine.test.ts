@@ -274,6 +274,78 @@ describe('SyncEngine', () => {
     expect((await store.counts()).unsent).toBe(1);
   });
 
+  describe('a reading entered by itself', () => {
+    const vehicle = async () => (await store.getVehicle(VEHICLE_ID))!;
+
+    it('is shown at once, kept offline, and sent', async () => {
+      await store.setOdometer(VEHICLE_ID, 12_800);
+      expect(await vehicle()).toMatchObject({
+        latestOdometer: 12_800,
+        isOdometerUnsent: true,
+        unsentCount: 1,
+      });
+      expect(await store.counts()).toMatchObject({ unsent: 1 });
+      expect(await store.onlyFillUpsUnsent()).toBe(false);
+
+      server.faults = ['offline'];
+      expect(await engine.sync()).toBe('offline');
+      expect((await vehicle()).isOdometerUnsent).toBe(true);
+
+      expect(await engine.sync()).toBe('done');
+      expect(server.vehicles.get(VEHICLE_ID)!.odometer).toBe(12_800);
+      expect(await vehicle()).toMatchObject({
+        odometer: 12_800,
+        latestOdometer: 12_800,
+        isOdometerUnsent: false,
+        unsentCount: 0,
+      });
+    });
+
+    it('is sent again when the answer was lost', async () => {
+      await store.setOdometer(VEHICLE_ID, 12_800);
+      server.faults = ['lost-answer'];
+      expect(await engine.sync()).toBe('offline');
+      expect(await engine.sync()).toBe('done');
+      expect(await vehicle()).toMatchObject({ odometer: 12_800, isOdometerUnsent: false });
+    });
+
+    it('gives way to a higher one from elsewhere', async () => {
+      await store.setOdometer(VEHICLE_ID, 12_800);
+      server.vehicles.set(VEHICLE_ID, {
+        revision: ++server.revision,
+        role: VehicleRole.Owner,
+        odometer: 13_000,
+      });
+      expect(await engine.sync()).toBe('done');
+      expect(await vehicle()).toMatchObject({ latestOdometer: 13_000, isOdometerUnsent: false });
+    });
+
+    it('is not lost when a newer one is entered while it is on the way', async () => {
+      await store.setOdometer(VEHICLE_ID, 12_800);
+      const { call } = server;
+      server.call = async (path, options) => {
+        const answer = await call(path, options);
+        if (path.endsWith('/odometer')) {
+          server.call = call;
+          await store.setOdometer(VEHICLE_ID, 12_900);
+        }
+        return answer;
+      };
+      await engine.sync();
+      expect(await vehicle()).toMatchObject({ latestOdometer: 12_900, isOdometerUnsent: true });
+      await engine.sync();
+      expect(server.vehicles.get(VEHICLE_ID)!.odometer).toBe(12_900);
+    });
+
+    it('goes with a vehicle no longer shared', async () => {
+      await store.setOdometer(VEHICLE_ID, 12_800);
+      server.vehicles.clear();
+      expect(await engine.sync()).toBe('done');
+      expect(await store.listVehicles()).toEqual([]);
+      expect(await store.counts()).toMatchObject({ unsent: 0 });
+    });
+  });
+
   it('stops and says so when the server is down, without reporting it as a bug', async () => {
     server.faults = [new ApiError(503, 'busy')];
     expect(await engine.sync()).toBe('failed');
