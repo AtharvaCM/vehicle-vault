@@ -84,3 +84,7 @@ jest.mock('expo-image-manipulator', () => {
 // TanStack Query puts cache notifications on a timer, which lands outside act()
 // and makes React warn. Running them at once keeps each inside its cause.
 require('@tanstack/react-query').notifyManager.setScheduler((callback: () => void) => callback());
+
+// A `findBy…` waits a second by default. The first screen a file opens is also
+// transformed in that time, which a busy CI machine does not always manage.
+require('@testing-library/react-native').configure({ asyncUtilTimeout: 8_000 });
