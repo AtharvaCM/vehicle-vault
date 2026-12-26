@@ -19,7 +19,9 @@ appId: app.vehiclevault.mobile
 - hideKeyboard
 - tapOn: 'Save'
 - assertVisible: '₹2,090'
-- assertVisible: 'Saved on this phone, not sent yet'
+# It can be under the button, by how much is said of the vehicle above it.
+- scrollUntilVisible:
+    element: 'Saved on this phone, not sent yet'
 - stopApp
 - launchApp
 - extendedWaitUntil:
@@ -30,5 +32,6 @@ appId: app.vehiclevault.mobile
     visible: 'Synced just now'
     timeout: 60000
 - tapOn: 'Hyundai Creta.*'
+- scroll
 - assertVisible: '₹2,090'
 - assertNotVisible: 'Saved on this phone, not sent yet'
