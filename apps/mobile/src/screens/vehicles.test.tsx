@@ -7,18 +7,21 @@ import { VehicleRole, VehicleSchema, VehicleType } from '@vehicle-vault/shared';
 import { OfflineError } from '../lib/api/errors';
 import { LocalStore } from '../lib/db/localStore';
 import { SyncEngine } from '../lib/sync/syncEngine';
-import type { NewVehicle } from '../lib/vehicleForm';
+import type { NewVehicle, VehicleChanges } from '../lib/vehicleForm';
 import type { RootParams } from '../navigation/types';
 import { FakeServer, VEHICLE_ID } from '../test/fakeServer';
 import { MemoryFiles } from '../test/memoryFiles';
 import { openNodeDatabase } from '../test/nodeDatabase';
 import { AddVehicleScreen } from './AddVehicleScreen';
 import { VehicleCostsScreen } from './CostsScreen';
+import { EditVehicleScreen } from './EditVehicleScreen';
+import { HistoryScreen } from './HistoryScreen';
 import { OdometerScreen } from './OdometerScreen';
 import { VehicleScreen } from './VehicleScreen';
 
 let mockStore: LocalStore;
 const mockAddVehicle = jest.fn<Promise<void>, [string, NewVehicle]>();
+const mockEditVehicle = jest.fn<Promise<void>, [string, VehicleChanges]>();
 const mockClient = new QueryClient({
   defaultOptions: { queries: { gcTime: Infinity, retry: false } },
 });
@@ -52,6 +55,7 @@ jest.mock('../state/account', () => {
       isSyncing: false,
       sync: jest.fn(),
       addVehicle: mockAddVehicle,
+      editVehicle: mockEditVehicle,
       change: async (work: (store: LocalStore) => Promise<void>) => {
         await work(mockStore);
         await mockClient.invalidateQueries();
@@ -74,6 +78,8 @@ const open = async (first: 'Vehicle' | 'AddVehicle', server = new FakeServer()) 
           <Stack.Screen name="Odometer" component={OdometerScreen} />
           <Stack.Screen name="VehicleCosts" component={VehicleCostsScreen} />
           <Stack.Screen name="AddVehicle" component={AddVehicleScreen} />
+          <Stack.Screen name="EditVehicle" component={EditVehicleScreen} />
+          <Stack.Screen name="History" component={HistoryScreen} />
         </Stack.Navigator>
       </NavigationContainer>
     </QueryClientProvider>,
@@ -99,6 +105,7 @@ it('gives someone who can only view the reading, and no way to change it', async
   await open('Vehicle', server);
   expect(await screen.findByText('12,000 km')).toBeTruthy();
   expect(screen.queryByText('Odometer')).toBeNull();
+  expect(screen.queryByText('Edit')).toBeNull();
 });
 
 it('shows what was spent, and the economy', async () => {
@@ -169,4 +176,43 @@ it('adds a vehicle, and keeps the form and its id when there is no signal', asyn
     model: 'Creta',
     vehicleType: VehicleType.SUV,
   });
+});
+
+it('changes only what was edited, and keeps the form when there is no signal', async () => {
+  const server = new FakeServer();
+  await open('Vehicle', server);
+  fireEvent.press(await screen.findByText('Edit'));
+  fireEvent.changeText(await screen.findByTestId('nickname'), 'Blue one');
+
+  mockEditVehicle.mockRejectedValueOnce(new OfflineError());
+  fireEvent.press(screen.getByText('Save'));
+  expect(await screen.findByText(/^Not saved\./)).toBeTruthy();
+
+  mockEditVehicle.mockImplementationOnce(async (id, changes) => {
+    const stored = await server.call(`/vehicles/${id}`, { method: 'PATCH', body: changes });
+    await mockStore.putVehicleFromServer(VehicleSchema.parse(stored));
+    await mockClient.invalidateQueries();
+  });
+  fireEvent.press(screen.getByText('Save'));
+  expect(await screen.findByText('Blue one')).toBeTruthy();
+  expect(mockEditVehicle).toHaveBeenLastCalledWith(VEHICLE_ID, { nickname: 'Blue one' });
+});
+
+it('searches the whole history and opens what it finds', async () => {
+  const server = new FakeServer();
+  server.addServiceElsewhere({
+    id: '44444444-4444-4444-8444-444444444444',
+    workshopName: 'Sai Motors',
+  });
+  server.addPaperElsewhere({ id: '55555555-5555-4555-8555-555555555555', provider: 'ACKO' });
+  await open('Vehicle', server);
+  fireEvent.press(await screen.findByText('Full history'));
+  expect(await screen.findByText('Sai Motors')).toBeTruthy();
+  expect(screen.getByText('ACKO')).toBeTruthy();
+
+  fireEvent.changeText(screen.getByTestId('search'), 'sai');
+  expect(screen.queryByText('ACKO')).toBeNull();
+  expect(screen.getByText('Sai Motors')).toBeTruthy();
+  fireEvent.press(screen.getByRole('radio', { name: 'Papers' }));
+  expect(screen.getByText('Nothing matches.')).toBeTruthy();
 });

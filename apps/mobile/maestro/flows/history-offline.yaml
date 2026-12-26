@@ -1,0 +1,28 @@
+# With no signal: everything about a vehicle in one list, and a search through it.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- scrollUntilVisible:
+    element: 'Full history.*'
+- tapOn: 'Full history.*'
+- assertVisible: 'Dec 2026'
+- assertVisible: 'Fill-up.*'
+- takeScreenshot: history
+- tapOn:
+    id: 'search'
+- inputText: 'plaza'
+- hideKeyboard
+- assertNotVisible: 'Fill-up.*'
+- assertVisible: 'Periodic service.*Hyundai Motor Plaza.*'
+- takeScreenshot: history-search
+- tapOn: 'Periodic service.*'
+- assertVisible: '.*HMP/2291.*'
+- back
+- tapOn: 'Papers'
+- assertVisible: 'Nothing matches.'
+- setAirplaneMode: disabled

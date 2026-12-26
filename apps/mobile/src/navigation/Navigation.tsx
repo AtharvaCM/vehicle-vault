@@ -16,8 +16,10 @@ import { onAlertTapped, openedAlertUrl } from '../lib/alerts';
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddVehicleScreen } from '../screens/AddVehicleScreen';
 import { CostsScreen, VehicleCostsScreen } from '../screens/CostsScreen';
+import { EditVehicleScreen } from '../screens/EditVehicleScreen';
 import { FuelScreen } from '../screens/FuelScreen';
 import { GarageScreen } from '../screens/GarageScreen';
+import { HistoryScreen } from '../screens/HistoryScreen';
 import { OdometerScreen } from '../screens/OdometerScreen';
 import { PaperFormScreen } from '../screens/PaperFormScreen';
 import { PaperScreen } from '../screens/PaperScreen';
@@ -100,6 +102,12 @@ export function Navigation() {
               component={AddVehicleScreen}
               options={{ title: 'Add a vehicle' }}
             />
+            <Stack.Screen
+              name="EditVehicle"
+              component={EditVehicleScreen}
+              options={{ title: 'Vehicle details' }}
+            />
+            <Stack.Screen name="History" component={HistoryScreen} options={{ title: '' }} />
             <Stack.Screen
               name="Odometer"
               component={OdometerScreen}

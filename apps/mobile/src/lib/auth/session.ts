@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { z } from 'zod';
 
 const KEY = 'vehicle-vault.session';
+const ENDED = 'vehicle-vault.ended';
 
 const SessionSchema = z.object({
   user: AuthUserSchema,
@@ -29,5 +30,11 @@ export const sessionStore = {
     }
   },
   save: (session: Session) => SecureStore.setItemAsync(KEY, JSON.stringify(session)),
-  clear: () => SecureStore.deleteItemAsync(KEY),
+  /** With why, if it was not the user's doing: it can end while nobody is looking. */
+  async clear(endedMessage: string | null) {
+    await SecureStore.deleteItemAsync(KEY);
+    if (endedMessage) await SecureStore.setItemAsync(ENDED, endedMessage);
+    else await SecureStore.deleteItemAsync(ENDED);
+  },
+  endedMessage: () => SecureStore.getItemAsync(ENDED),
 };

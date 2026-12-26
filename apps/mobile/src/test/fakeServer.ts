@@ -98,6 +98,9 @@ export class FakeServer {
       return this.vehicle(id);
     }
     if (parts[2] === 'odometer') return this.moveOdometer(parts[1]!, options.body as Reading);
+    if (method === 'PATCH' && parts[0] === 'vehicles' && parts.length === 2) {
+      return this.editVehicle(parts[1]!, options.body as object);
+    }
     if (method === 'POST' && parts[0] === 'fuel-logs') {
       return this.create(options.body, parts[2]!, (input) => ({ ...input, table: 'fuel_log' }));
     }
@@ -169,6 +172,15 @@ export class FakeServer {
     if (stored.role === VehicleRole.Viewer) throw new ApiError(403, 'You can only view this');
     if (odometer < this.vehicle(id).odometer) throw new ApiError(400, 'It already reads more');
     this.vehicles.set(id, { ...stored, odometer, revision: ++this.revision });
+    return this.vehicle(id);
+  }
+
+  private editVehicle(id: string, changes: object) {
+    const stored = this.vehicles.get(id);
+    if (!stored) throw new ApiError(404, 'Vehicle was not found');
+    if (stored.role === VehicleRole.Viewer) throw new ApiError(403, 'You can only view this');
+    const input = { ...stored.input, ...changes };
+    this.vehicles.set(id, { ...stored, input, revision: ++this.revision });
     return this.vehicle(id);
   }
 

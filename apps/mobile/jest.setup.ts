@@ -53,6 +53,12 @@ jest.mock('expo-notifications', () => {
     dismissAllNotificationsAsync: jest.fn(async () => undefined),
   };
 });
+jest.mock('expo-background-task', () => ({
+  BackgroundTaskResult: { Success: 1, Failed: 2 },
+  registerTaskAsync: jest.fn(async () => undefined),
+  unregisterTaskAsync: jest.fn(async () => undefined),
+}));
+jest.mock('expo-task-manager', () => ({ defineTask: jest.fn() }));
 jest.mock('expo-intent-launcher', () => ({ startActivityAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-image-picker', () => ({
   requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),

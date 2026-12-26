@@ -1,0 +1,53 @@
+# A vehicle's details change on the server: refused with no signal, with the form kept, then taken.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Office scooter.*'
+- tapOn: 'Edit'
+- scrollUntilVisible:
+    element:
+      id: 'nickname'
+- tapOn:
+    id: 'nickname'
+- eraseText
+- inputText: 'Red scooter'
+- hideKeyboard
+- takeScreenshot: edit-vehicle
+- setAirplaneMode: enabled
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'Not saved.*'
+    timeout: 30000
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    visible: 'Save'
+    timeout: 10000
+# The phone takes a moment to find the network again.
+- repeat:
+    while:
+      visible: 'Not saved.*'
+    times: 10
+    commands:
+      - tapOn: 'Save'
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: 'Full history.*'
+    timeout: 30000
+- assertVisible: 'Red scooter'
+- tapOn: 'Edit'
+- scrollUntilVisible:
+    element:
+      id: 'nickname'
+# Put back, for the flows that look for it by name.
+- tapOn:
+    id: 'nickname'
+- eraseText
+- inputText: 'Office scooter'
+- hideKeyboard
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'Office scooter'
+    timeout: 30000
