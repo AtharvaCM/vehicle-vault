@@ -4,7 +4,9 @@ appId: app.vehiclevault.mobile
 - runFlow: ../subflows/sign-in.yaml
 - assertVisible: 'Office scooter'
 - tapOn: 'Hyundai Creta.*'
-- assertVisible: '₹3,120'
+# Below any fill-up another flow added.
+- scrollUntilVisible:
+    element: '₹3,120'
 - back
 - tapOn: 'Account.*'
 - tapOn: 'Sign out'
