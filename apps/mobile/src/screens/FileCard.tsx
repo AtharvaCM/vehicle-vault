@@ -7,6 +7,8 @@ import { radius, usePalette } from '../components/theme';
 import { ApiError } from '../lib/api/errors';
 import type { LocalFile } from '../lib/db/files';
 import { openFile } from '../lib/openFile';
+import { reportError } from '../lib/sentry';
+import { shareFile } from '../lib/shareFile';
 import { useSync } from '../state/account';
 
 /** One photo or PDF: shown if it can be, opened in the phone's viewer on a tap. */
@@ -22,6 +24,14 @@ export function FileCard({ file, onRemove }: { file: LocalFile; onRemove?: () =>
     openFile(uri, file.mimeType).catch(() =>
       Alert.alert('Cannot open it', 'This phone has no app that shows this kind of file.'),
     );
+  };
+
+  const share = () => {
+    if (!uri) return;
+    shareFile(uri, file.name, file.mimeType).catch((error: unknown) => {
+      reportError('share', error);
+      Alert.alert('Not shared', 'This phone could not hand the file over. Try again.');
+    });
   };
 
   const fetch = async () => {
@@ -74,9 +84,14 @@ export function FileCard({ file, onRemove }: { file: LocalFile; onRemove?: () =>
         )}
         <View style={styles.actions}>
           {uri ? (
-            <Button kind="secondary" style={styles.action} onPress={open}>
-              Open
-            </Button>
+            <>
+              <Button kind="secondary" style={styles.action} onPress={open}>
+                Open
+              </Button>
+              <Button kind="secondary" style={styles.action} onPress={share}>
+                Share
+              </Button>
+            </>
           ) : (
             <Button
               kind="secondary"

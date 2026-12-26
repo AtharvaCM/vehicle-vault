@@ -99,6 +99,7 @@
         }
       ],
       "./plugins/withSharedNdk.js",
+      "./plugins/withShareTarget.js",
       "./plugins/withLinkOnRestart.js"
     ]
   }

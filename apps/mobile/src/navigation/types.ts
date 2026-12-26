@@ -1,5 +1,8 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
+import type { NewFile } from '../lib/db/files';
+import type { SharedFile } from '../lib/pickFiles';
+
 export type TabParams = {
   Garage: undefined;
   Upcoming: undefined;
@@ -18,8 +21,8 @@ export type RootParams = {
   VehicleCosts: { vehicleId: string };
   Papers: { vehicleId: string };
   Paper: { paperId: string };
-  /** No paper adds a new one. */
-  PaperForm: { vehicleId: string; paperId?: string };
+  /** No paper adds a new one, with a file if one was shared to the app. */
+  PaperForm: { vehicleId: string; paperId?: string; file?: NewFile };
   Reminders: { vehicleId: string };
   Reminder: { reminderId: string };
   /** No reminder adds a new one. */
@@ -27,7 +30,9 @@ export type RootParams = {
   Services: { vehicleId: string };
   Service: { serviceId: string };
   /** No service adds a new one, which can be the work a reminder asked for. */
-  ServiceForm: { vehicleId: string; serviceId?: string; reminderId?: string };
+  ServiceForm: { vehicleId: string; serviceId?: string; reminderId?: string; file?: NewFile };
+  /** What another app shared, from the link `plugins/withShareTarget.js` makes of it. */
+  Shared: Partial<SharedFile> | undefined;
   /** No vehicle asks which one; a fuel log opens that one to change it. */
   Fuel: { vehicleId?: string; fuelLogId?: string } | undefined;
 };

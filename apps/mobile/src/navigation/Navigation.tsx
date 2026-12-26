@@ -30,6 +30,7 @@ import { RemindersScreen } from '../screens/RemindersScreen';
 import { ServiceFormScreen } from '../screens/ServiceFormScreen';
 import { ServiceScreen } from '../screens/ServiceScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
+import { SharedScreen } from '../screens/SharedScreen';
 import { SignInScreen } from '../screens/SignInScreen';
 import { UpcomingScreen } from '../screens/UpcomingScreen';
 import { VehicleScreen } from '../screens/VehicleScreen';
@@ -49,6 +50,7 @@ const linking: LinkingOptions<RootParams> = {
       Fuel: 'fuel/new',
       Paper: 'paper/:paperId',
       Reminder: 'reminder/:reminderId',
+      Shared: 'shared',
     },
   },
   // A tapped alert carries a link of its own, beside the ones Android hands over.
@@ -136,6 +138,11 @@ export function Navigation() {
               options={{ title: '' }}
             />
             <Stack.Screen name="Fuel" component={FuelScreen} options={{ title: '' }} />
+            <Stack.Screen
+              name="Shared"
+              component={SharedScreen}
+              options={{ title: 'Add a file' }}
+            />
           </>
         )}
       </Stack.Navigator>
