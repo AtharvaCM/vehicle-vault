@@ -1,3 +1,10 @@
+# [1.127.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.126.0...v1.127.0) (2026-12-26)
+
+
+### Features
+
+* **mobile:** update the odometer, see costs, and add a vehicle ([63387d9](https://github.com/AtharvaCM/vehicle-vault/commit/63387d953df30eb0c7190bcc26e386df412a4a91))
+
 # [1.126.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.125.0...v1.126.0) (2026-12-25)
 
 
