@@ -138,6 +138,7 @@ export class SyncEngine {
         // After papers, so that a renewal added with its paper finds it there.
         await this.push(this.store.reminders, reminderRoute);
         await this.push(this.store.services, serviceRoute);
+        await this.pushOdometers();
         await this.pushFiles();
         await this.pull();
         await this.store.markSynced(new Date().toISOString());
@@ -222,6 +223,26 @@ export class SyncEngine {
         return table.markRefused(change, VIEW_ONLY);
       default:
         return table.markRefused(change, error.message);
+    }
+  }
+
+  /**
+   * A reading only ever moves the odometer on. The server refuses one below its
+   * own, which is then out of date, or one from someone who may no longer edit:
+   * neither is worth asking the user about, so it is dropped.
+   */
+  private async pushOdometers() {
+    for (const { id, reading } of await this.store.newOdometers()) {
+      try {
+        await this.call(`/vehicles/${id}/odometer`, {
+          method: 'PATCH',
+          body: { odometer: reading },
+        });
+        await this.store.confirmOdometer(id, reading);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.isTemporary) throw error;
+        await this.store.dropOdometer(id, reading);
+      }
     }
   }
 

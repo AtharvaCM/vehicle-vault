@@ -29,9 +29,10 @@ export const NEXT_DUE = '2027-12-01T00:00:00.000Z';
 export class FakeServer {
   revision = 1;
   rows = new Map<string, Row>();
-  vehicles = new Map<string, { revision: number; role: VehicleRole }>([
-    [VEHICLE_ID, { revision: 1, role: VehicleRole.Owner }],
-  ]);
+  vehicles = new Map<
+    string,
+    { revision: number; role: VehicleRole; odometer?: number; input?: object }
+  >([[VEHICLE_ID, { revision: 1, role: VehicleRole.Owner }]]);
   faults: Fault[] = [];
   calls: string[] = [];
   /** Put into the feed as they are: things an older app does not know. */
@@ -89,6 +90,14 @@ export class FakeServer {
     if (path.startsWith('/sync/changes')) return this.changes(path);
     const parts = path.split('/').slice(1);
 
+    if (method === 'POST' && path === '/vehicles') {
+      const { id, ...input } = options.body as Input;
+      if (!this.vehicles.has(id)) {
+        this.vehicles.set(id, { revision: ++this.revision, role: VehicleRole.Owner, input });
+      }
+      return this.vehicle(id);
+    }
+    if (parts[2] === 'odometer') return this.moveOdometer(parts[1]!, options.body as Reading);
     if (method === 'POST' && parts[0] === 'fuel-logs') {
       return this.create(options.body, parts[2]!, (input) => ({ ...input, table: 'fuel_log' }));
     }
@@ -135,6 +144,34 @@ export class FakeServer {
     return this.put({ ...row, ...Object.fromEntries(changes) });
   }
 
+  private vehicle(id: string) {
+    const { revision, role, odometer = 12_000, input } = this.vehicles.get(id)!;
+    return {
+      id,
+      registrationNumber: 'MH12AB1234',
+      make: 'Hyundai',
+      model: 'Creta',
+      year: 2022,
+      vehicleType: VehicleType.Car,
+      fuelType: FuelType.Petrol,
+      odometer,
+      createdAt: AT,
+      updatedAt: AT,
+      ...input,
+      revision,
+      currentUserRole: role,
+    };
+  }
+
+  private moveOdometer(id: string, { odometer }: Reading) {
+    const stored = this.vehicles.get(id);
+    if (!stored) throw new ApiError(404, 'Vehicle was not found');
+    if (stored.role === VehicleRole.Viewer) throw new ApiError(403, 'You can only view this');
+    if (odometer < this.vehicle(id).odometer) throw new ApiError(400, 'It already reads more');
+    this.vehicles.set(id, { ...stored, odometer, revision: ++this.revision });
+    return this.vehicle(id);
+  }
+
   private find(id: string) {
     const row = this.rows.get(id);
     if (!row || row.deleted || !this.vehicles.has(row.vehicleId)) {
@@ -177,20 +214,7 @@ export class FakeServer {
     return {
       vehicles: [...this.vehicles]
         .filter(([, { revision }]) => revision > since)
-        .map(([id, { revision, role }]) => ({
-          id,
-          registrationNumber: 'MH12AB1234',
-          make: 'Hyundai',
-          model: 'Creta',
-          year: 2022,
-          vehicleType: VehicleType.Car,
-          fuelType: FuelType.Petrol,
-          odometer: 12_000,
-          createdAt: AT,
-          updatedAt: AT,
-          revision,
-          currentUserRole: role,
-        })),
+        .map(([id]) => this.vehicle(id)),
       fuelLogs: live('fuel_log'),
       reminders: live('reminder'),
       serviceRecords: live('service_record'),
@@ -207,6 +231,7 @@ export class FakeServer {
   }
 }
 
+type Reading = { odometer: number };
 type Input = Record<string, unknown> & { id: string };
 
 /** A reminder as the API answers with it. */

@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
-import type { AuthUser } from '@vehicle-vault/shared';
+import { type AuthUser, VehicleRole, VehicleSchema, type VehicleType } from '@vehicle-vault/shared';
 
 import { clearAlerts, updateAlerts } from '../lib/alerts';
 import { download } from '../lib/api/download';
@@ -23,11 +23,13 @@ import type { LocalFile, NewFile } from '../lib/db/files';
 import type { LocalStore } from '../lib/db/localStore';
 import { openStore } from '../lib/db/openStore';
 import { upcoming } from '../lib/due';
+import { type CatalogName, catalogNames, catalogTypes } from '../lib/catalog';
 import { apiBaseUrl } from '../lib/env';
 import { dayAsUtc } from '../lib/format';
 import { type PumpReading, readingFrom } from '../lib/pumpPhoto';
 import { reportError } from '../lib/sentry';
 import { SyncEngine, type SyncOutcome } from '../lib/sync/syncEngine';
+import type { NewVehicle } from '../lib/vehicleForm';
 import { clearWidgets, updateWidgets } from '../widget/widgetData';
 
 type Account = { user: AuthUser; store: LocalStore; client: SessionClient; engine: SyncEngine };
@@ -152,6 +154,8 @@ type SyncState = {
   fetchFile: (file: LocalFile) => Promise<void>;
   /** Has the server read a photo of a pump. Null if it shows no fill-up. */
   readPump: (photo: NewFile) => Promise<PumpReading | null>;
+  /** Adds a vehicle on the server, which needs a signal, then here. Safe to repeat with the same id. */
+  addVehicle: (id: string, vehicle: NewVehicle) => Promise<void>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -225,6 +229,19 @@ function SyncProvider({
     [account],
   );
 
+  const addVehicle = useCallback(
+    async (id: string, vehicle: NewVehicle) => {
+      const answer = await account.client.call('/vehicles', {
+        method: 'POST',
+        body: { id, ...vehicle },
+      });
+      await account.store.addVehicle(VehicleSchema.parse(answer), VehicleRole.Owner);
+      // A sync that began before it existed would take it for one no longer shared.
+      await sync();
+    },
+    [account, sync],
+  );
+
   useEffect(() => {
     // NetInfo answers at once with the state now, which covers the first sync.
     const stopNet = NetInfo.addEventListener(({ isConnected }) => {
@@ -241,8 +258,8 @@ function SyncProvider({
   }, [sync]);
 
   const value = useMemo(
-    () => ({ account, isSyncing, outcome, sync, change, fetchFile, readPump }),
-    [account, isSyncing, outcome, sync, change, fetchFile, readPump],
+    () => ({ account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle }),
+    [account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
@@ -289,6 +306,33 @@ export function useCanReadPump(): boolean {
   });
   return (data as { available?: boolean } | undefined)?.available !== false;
 }
+/** The makes the catalog has for a type, or the models of one. Empty with no signal. */
+export function useCatalog(type: VehicleType, make?: string): CatalogName[] {
+  const { account } = useSync();
+  const { data } = useQuery({
+    queryKey: [account.user.id, 'catalog', type, make ?? null],
+    enabled: make !== '',
+    queryFn: async () => {
+      const lists = await Promise.all(
+        catalogTypes(type).map(async (vehicleType) => {
+          const query = new URLSearchParams({ vehicleType, ...(make ? { make } : {}) });
+          const path = `/vehicle-catalog/${make ? 'models' : 'makes'}?${query.toString()}`;
+          return { vehicleType, answer: await account.client.call(path) };
+        }),
+      );
+      return catalogNames(lists);
+    },
+  });
+  return data ?? [];
+}
+/** What money went on, across the garage. */
+export const useSpending = () =>
+  useLocal(['spending'], async (store) => ({
+    vehicles: (await store.listVehicles()).filter(({ accessLost }) => !accessLost),
+    fuelLogs: await store.fuelLogs.listAll(),
+    services: await store.services.listAll(),
+    papers: await store.papers.listAll(),
+  }));
 export const useUpcoming = () =>
   useLocal(['upcoming'], async (store) =>
     upcoming(

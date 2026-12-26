@@ -162,6 +162,10 @@ export const MIGRATIONS = [
   ALTER TABLE fuel_logs ADD COLUMN density REAL;
   DELETE FROM meta WHERE key = 'cursor';
   `,
+  // A reading entered here by itself, until the server has it. The server's own is in `data`.
+  `
+  ALTER TABLE vehicles ADD COLUMN new_odometer INTEGER;
+  `,
 ];
 
 export async function migrate(db: SqlDatabase): Promise<void> {

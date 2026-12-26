@@ -58,6 +58,7 @@ const vehicle: LocalVehicle = {
   updatedAt: day('2026-01-01'),
   role: VehicleRole.Owner,
   accessLost: false,
+  isOdometerUnsent: false,
   latestOdometer: 12_000,
   lastFill: null,
   unsentCount: 0,

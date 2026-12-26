@@ -1,11 +1,19 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-export type TabParams = { Garage: undefined; Upcoming: undefined; Account: undefined };
+export type TabParams = {
+  Garage: undefined;
+  Upcoming: undefined;
+  Costs: undefined;
+  Account: undefined;
+};
 
 export type RootParams = {
   SignIn: undefined;
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Vehicle: { vehicleId: string };
+  AddVehicle: undefined;
+  Odometer: { vehicleId: string };
+  VehicleCosts: { vehicleId: string };
   Papers: { vehicleId: string };
   Paper: { paperId: string };
   /** No paper adds a new one. */

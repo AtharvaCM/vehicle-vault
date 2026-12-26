@@ -38,10 +38,12 @@ export { ACCESS_LOST } from './syncedTable';
 export type LocalVehicle = Vehicle & {
   role: VehicleRole;
   accessLost: boolean;
-  /** The highest reading known here: the server's, or a fill-up it has not seen. */
+  /** The highest reading known here: the server's, or one it has not seen. */
   latestOdometer: number;
+  /** A reading entered by itself is still to be sent. */
+  isOdometerUnsent: boolean;
   lastFill: { date: string; price: number } | null;
-  /** Fill-ups, reminders, services, papers and files not sent yet. */
+  /** Fill-ups, reminders, services, papers, files and a reading not sent yet. */
   unsentCount: number;
 };
 
@@ -66,6 +68,7 @@ type VehicleRow = {
   data: string;
   role: string;
   access_lost: number;
+  new_odometer: number | null;
   max_odometer: number | null;
   last_date: string | null;
   last_price: number | null;
@@ -86,7 +89,8 @@ const VEHICLES = `
       + (SELECT COUNT(*) FROM reminders r WHERE r.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM services s WHERE s.vehicle_id = v.id AND dirty = 1)
       + (SELECT COUNT(*) FROM papers p WHERE p.vehicle_id = v.id AND dirty = 1)
-      + (SELECT COUNT(*) FROM ${UNSENT_FILES} f WHERE f.vehicle_id = v.id) AS unsent
+      + (SELECT COUNT(*) FROM ${UNSENT_FILES} f WHERE f.vehicle_id = v.id)
+      + (v.new_odometer IS NOT NULL) AS unsent
   FROM vehicles v`;
 
 /**
@@ -141,6 +145,16 @@ export class LocalStore {
     return row && toLocalVehicle(row);
   }
 
+  /** Keeps a new reading, to be sent. */
+  setOdometer(vehicleId: string, reading: number): Promise<void> {
+    return this.write(async () => {
+      await this.db.runAsync('UPDATE vehicles SET new_odometer = ? WHERE id = ?', [
+        reading,
+        vehicleId,
+      ]);
+    });
+  }
+
   listFuelLogs = (vehicleId: string): Promise<LocalFuelLog[]> =>
     this.fuelLogs.list(vehicleId, 'date DESC, odometer DESC');
   getFuelLog = (id: string): Promise<LocalFuelLog | null> => this.fuelLogs.get(id);
@@ -190,6 +204,8 @@ export class LocalStore {
          SELECT error IS NOT NULL OR server_copy IS NOT NULL FROM papers WHERE dirty = 1
          UNION ALL
          SELECT error IS NOT NULL FROM ${UNSENT_FILES}
+         UNION ALL
+         SELECT 0 FROM vehicles WHERE new_odometer IS NOT NULL
        )`,
       [],
     );
@@ -202,7 +218,8 @@ export class LocalStore {
       `SELECT (SELECT COUNT(*) FROM reminders WHERE dirty = 1)
          + (SELECT COUNT(*) FROM services WHERE dirty = 1)
          + (SELECT COUNT(*) FROM papers WHERE dirty = 1)
-         + (SELECT COUNT(*) FROM files WHERE dirty = 1) AS other`,
+         + (SELECT COUNT(*) FROM files WHERE dirty = 1)
+         + (SELECT COUNT(*) FROM vehicles WHERE new_odometer IS NOT NULL) AS other`,
       [],
     );
     return (row?.other ?? 0) === 0;
@@ -221,13 +238,7 @@ export class LocalStore {
   /** Stores a page and its cursor together, so neither can be kept without the other. */
   applyPage(page: ChangesPage): Promise<void> {
     return this.transaction(async () => {
-      for (const { vehicle, role } of page.vehicles) {
-        await this.db.runAsync(
-          `INSERT INTO vehicles (id, data, role) VALUES (?, ?, ?)
-           ON CONFLICT (id) DO UPDATE SET data = excluded.data, role = excluded.role`,
-          [vehicle.id, JSON.stringify(vehicle), role],
-        );
-      }
+      for (const { vehicle, role } of page.vehicles) await this.putVehicle(vehicle, role);
       for (const log of page.fuelLogs) await this.fuelLogs.applyFromServer(log);
       for (const reminder of page.reminders) await this.reminders.applyFromServer(reminder);
       for (const service of page.services) await this.services.applyFromServer(service);
@@ -242,6 +253,35 @@ export class LocalStore {
       if (!page.hasMore) await this.files.removeOrphans();
       await this.setMeta(CURSOR, page.cursor);
     });
+  }
+
+  /** One just added on the server from here, to show before the feed brings it. */
+  addVehicle(vehicle: Vehicle, role: VehicleRole): Promise<void> {
+    return this.write(() => this.putVehicle(vehicle, role));
+  }
+
+  newOdometers(): Promise<{ id: string; reading: number }[]> {
+    return this.db.getAllAsync(
+      `SELECT id, new_odometer AS reading FROM vehicles
+       WHERE new_odometer IS NOT NULL AND access_lost = 0`,
+      [],
+    );
+  }
+
+  /** The server has this reading, which may no longer be the last one entered here. */
+  confirmOdometer(id: string, reading: number): Promise<void> {
+    return this.write(async () => {
+      await this.db.runAsync(
+        "UPDATE vehicles SET data = json_set(data, '$.odometer', ?) WHERE id = ?",
+        [reading, id],
+      );
+      await this.clearOdometer(id, reading);
+    });
+  }
+
+  /** The server will never take this reading, so there is nothing to keep it for. */
+  dropOdometer(id: string, reading: number): Promise<void> {
+    return this.write(() => this.clearOdometer(id, reading));
   }
 
   markSynced(at: string): Promise<void> {
@@ -284,6 +324,21 @@ export class LocalStore {
   }
 
   // --- Internals --------------------------------------------------------------
+
+  private async putVehicle(vehicle: Vehicle, role: VehicleRole) {
+    await this.db.runAsync(
+      `INSERT INTO vehicles (id, data, role) VALUES (?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET data = excluded.data, role = excluded.role`,
+      [vehicle.id, JSON.stringify(vehicle), role],
+    );
+  }
+
+  private async clearOdometer(id: string, reading: number) {
+    await this.db.runAsync(
+      'UPDATE vehicles SET new_odometer = NULL WHERE id = ? AND new_odometer = ?',
+      [id, reading],
+    );
+  }
 
   /** In a list, a record is unsent, or has an error, when one of its files is or has. */
   private async withFiles<T extends { id: string; isUnsent: boolean; error: string | null }>(
@@ -328,6 +383,7 @@ export class LocalStore {
       'UPDATE vehicles SET access_lost = (id NOT IN (SELECT value FROM json_each(?)))',
       [open],
     );
+    await this.db.runAsync('UPDATE vehicles SET new_odometer = NULL WHERE access_lost = 1', []);
     await this.fuelLogs.applyAccess(open);
     await this.reminders.applyAccess(open);
     await this.services.applyAccess(open);
@@ -389,7 +445,8 @@ function toLocalVehicle(row: VehicleRow): LocalVehicle {
     ...vehicle,
     role: row.role as VehicleRole,
     accessLost: row.access_lost === 1,
-    latestOdometer: Math.max(vehicle.odometer, row.max_odometer ?? 0),
+    latestOdometer: Math.max(vehicle.odometer, row.max_odometer ?? 0, row.new_odometer ?? 0),
+    isOdometerUnsent: row.new_odometer !== null,
     lastFill:
       row.last_date !== null && row.last_price !== null
         ? { date: row.last_date, price: row.last_price }

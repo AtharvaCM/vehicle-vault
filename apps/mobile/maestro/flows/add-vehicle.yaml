@@ -1,0 +1,67 @@
+# A vehicle is added on the server: refused with no signal, with the form kept, then taken.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- scrollUntilVisible:
+    element: 'Add a vehicle'
+- tapOn: 'Add a vehicle'
+- tapOn:
+    id: 'registrationNumber'
+- inputText: 'mh14xy0007'
+- hideKeyboard
+- tapOn: 'Motorcycle'
+- tapOn:
+    id: 'make'
+- inputText: 'Bajaj'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'model'
+    centerElement: true
+- tapOn:
+    id: 'model'
+- inputText: 'Pulsar NS200'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'year'
+    centerElement: true
+- tapOn:
+    id: 'year'
+- inputText: '2023'
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'odometer'
+    centerElement: true
+- tapOn:
+    id: 'odometer'
+- inputText: '8200'
+- hideKeyboard
+- takeScreenshot: add-vehicle
+- setAirplaneMode: enabled
+- tapOn: 'Add vehicle'
+- extendedWaitUntil:
+    visible: 'Not added.*'
+    timeout: 30000
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    visible: 'Add vehicle'
+    timeout: 10000
+# The phone takes a moment to find the network again.
+- repeat:
+    while:
+      visible: 'Not added.*'
+    times: 10
+    commands:
+      - tapOn: 'Add vehicle'
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: 'No fill-ups yet.*'
+    timeout: 30000
+- assertVisible: 'Odometer.*8,200 km.*'
+- back
+- assertVisible: 'Bajaj Pulsar NS200.*'

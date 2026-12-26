@@ -34,6 +34,12 @@ export function shortDate(iso: string) {
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
+/** "Dec 2026", from the UTC start of the month. */
+export function monthOf(time: number) {
+  const date = new Date(time);
+  return `${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
 /** The calendar day of `date` on this phone, as the API stores a fill's date: its UTC midnight. */
 export function dayAsUtc(date: Date) {
   return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())).toISOString();

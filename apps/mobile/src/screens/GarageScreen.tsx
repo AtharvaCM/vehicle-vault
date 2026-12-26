@@ -2,9 +2,12 @@ import { useNavigation } from '@react-navigation/native';
 import { FuelType } from '@vehicle-vault/shared';
 import { RefreshControl, View } from 'react-native';
 
+import { Button } from '../components/Button';
+import { Icon } from '../components/Icon';
 import { Notice } from '../components/Notice';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
+import { usePalette } from '../components/theme';
 import { VehicleRow } from '../components/VehicleRow';
 import type { LocalVehicle } from '../lib/db/localStore';
 import { shortDate, vehicleName } from '../lib/format';
@@ -22,6 +25,7 @@ function detailOf(vehicle: LocalVehicle) {
 
 export function GarageScreen() {
   const navigation = useNavigation();
+  const palette = usePalette();
   const { isSyncing, outcome, sync } = useSync();
   const { data: vehicles } = useVehicles();
   const { data: status } = useSyncStatus();
@@ -66,9 +70,19 @@ export function GarageScreen() {
         <Text tone="fg2">
           {isFirstSync
             ? 'Connect to the internet once to bring your vehicles here. After that, the app works offline.'
-            : 'No vehicles yet. Add one on the Vehicle Vault website, then pull down here.'}
+            : 'No vehicles yet.'}
         </Text>
       ) : null}
+
+      {isFirstSync ? null : (
+        <Button
+          kind="secondary"
+          icon={<Icon name="plus" size={20} color={palette.fg} />}
+          onPress={() => navigation.navigate('AddVehicle')}
+        >
+          Add a vehicle
+        </Button>
+      )}
     </Screen>
   );
 }
