@@ -1,3 +1,15 @@
+# [1.129.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.128.0...v1.129.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **mobile:** do not offer a shared file again when the app is brought back ([2d01a45](https://github.com/AtharvaCM/vehicle-vault/commit/2d01a454152fd867646a863b400a5800244a4a41))
+
+
+### Features
+
+* **mobile:** share a file into a paper or service, and out to another app ([2803c6a](https://github.com/AtharvaCM/vehicle-vault/commit/2803c6a239defa55b7fca0c643d05dd3df372531))
+
 # [1.128.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.127.0...v1.128.0) (2026-12-26)
 
 
