@@ -1,3 +1,10 @@
+# [1.128.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.127.0...v1.128.0) (2026-12-26)
+
+
+### Features
+
+* **mobile:** sync in the background, edit a vehicle, and search its history ([5bbf0c4](https://github.com/AtharvaCM/vehicle-vault/commit/5bbf0c4d18535bce836d3b820e3f6318deb603e3))
+
 # [1.127.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.126.0...v1.127.0) (2026-12-26)
 
 
