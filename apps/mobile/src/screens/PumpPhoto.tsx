@@ -4,14 +4,13 @@ import { Image, Keyboard, StyleSheet, View } from 'react-native';
 import { Button } from '../components/Button';
 import { Notice } from '../components/Notice';
 import { radius, usePalette } from '../components/theme';
-import { ApiError, OfflineError } from '../lib/api/errors';
+import { OfflineError } from '../lib/api/errors';
 import type { NewFile } from '../lib/db/files';
 import { choosePhoto, PickError, takePhoto } from '../lib/pickFiles';
 import { doesNotAddUp, type PumpReading } from '../lib/pumpPhoto';
 import { reportError } from '../lib/sentry';
 import { useSync } from '../state/account';
-
-type Outcome = { tone: 'info' | 'soon' | 'late'; words: string; canRetry?: boolean };
+import { failedReading, type Outcome } from './readOutcome';
 
 /** Reads a fill-up off a photo of the pump's display, or of the receipt. */
 export function PumpPhoto({
@@ -63,7 +62,7 @@ export function PumpPhoto({
       if (!(error instanceof PickError || error instanceof OfflineError)) {
         reportError('read-pump', error);
       }
-      setOutcome(outcomeOf(error));
+      setOutcome(failedReading(error, 'photo', 'numbers'));
     } finally {
       setIsBusy(false);
     }
@@ -120,22 +119,6 @@ export function PumpPhoto({
       ) : null}
     </View>
   );
-}
-
-function outcomeOf(error: unknown): Outcome {
-  if (error instanceof PickError) return { tone: 'late', words: error.message };
-  if (error instanceof OfflineError) {
-    return {
-      tone: 'soon',
-      words: 'Reading a photo needs a signal. Type the numbers in, or try again when you have one.',
-      canRetry: true,
-    };
-  }
-  return {
-    tone: 'late',
-    words: 'The photo could not be read. Try again, or type the numbers in.',
-    canRetry: error instanceof ApiError,
-  };
 }
 
 const styles = StyleSheet.create({

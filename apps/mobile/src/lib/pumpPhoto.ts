@@ -40,18 +40,6 @@ function dayOf(date: FuelReceiptExtractionDraft['date'], today: string) {
   return age >= 0 && age < YEAR_MS ? new Date(time).toISOString() : null;
 }
 
-/** Fills the reading in, but not over what was typed while the photo was being read. */
-export function withReading(
-  current: FuelFormValues,
-  before: FuelFormValues,
-  reading: PumpReading,
-): FuelFormValues {
-  const untouched = Object.entries(reading).filter(
-    ([field]) => current[field as keyof PumpReading] === before[field as keyof PumpReading],
-  );
-  return { ...current, ...Object.fromEntries(untouched) };
-}
-
 /** Whether quantity times price is not the amount, so one of them was misread. */
 export function doesNotAddUp({ totalCost, quantity, price }: PumpReading): boolean {
   if (!totalCost || !quantity || !price) return false;

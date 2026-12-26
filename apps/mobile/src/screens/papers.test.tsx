@@ -6,6 +6,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { Alert } from 'react-native';
 
 import { LocalStore } from '../lib/db/localStore';
+import { OfflineError } from '../lib/api/errors';
+import type { PaperReading } from '../lib/paperReading';
 import { SyncEngine } from '../lib/sync/syncEngine';
 import type { RootParams } from '../navigation/types';
 import { FakeServer, VEHICLE_ID } from '../test/fakeServer';
@@ -19,6 +21,8 @@ import { ServiceScreen } from './ServiceScreen';
 import { SharedScreen } from './SharedScreen';
 
 let mockStore: LocalStore;
+let mockCanRead = true;
+const mockReadPaper = jest.fn<Promise<PaperReading | null>, unknown[]>();
 const mockClient = new QueryClient({
   defaultOptions: { queries: { gcTime: Infinity, retry: false } },
 });
@@ -38,7 +42,9 @@ jest.mock('../state/account', () => {
     usePaper: (id?: string) =>
       useLocal(['paper', id], async () => (id ? mockStore.papers.get(id) : null)),
     useFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
+    useCanReadPaper: () => mockCanRead,
     useSync: () => ({
+      readPaper: mockReadPaper,
       isSyncing: false,
       sync: jest.fn(),
       fetchFile: jest.fn(),
@@ -56,6 +62,8 @@ const navigation = createNavigationContainerRef<RootParams>();
 describe('papers', () => {
   beforeEach(async () => {
     mockClient.clear();
+    mockCanRead = true;
+    mockReadPaper.mockReset();
     mockStore = await LocalStore.open(openNodeDatabase(), new MemoryFiles());
     await new SyncEngine(new FakeServer(), mockStore).sync();
     render(
@@ -163,6 +171,64 @@ describe('papers', () => {
     await screen.findByText('Does not expire');
     expect(alert).toHaveBeenCalledWith('File not added', expect.any(String));
     expect(await mockStore.listPapers(VEHICLE_ID)).toHaveLength(1);
+  });
+
+  const newPolicy = async () => {
+    fireEvent.press(screen.getByText('Add a paper'));
+    fireEvent.press(await screen.findByText('Insurance policy'));
+    await screen.findByTestId('number');
+  };
+  const pickPhoto = () => {
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/big.jpg', width: 4000, height: 3000 }],
+    });
+    fireEvent.press(screen.getByText('From gallery'));
+  };
+
+  it('fills a new paper in from a photo of it, and keeps the photo', async () => {
+    mockReadPaper.mockResolvedValue({ number: 'P-9', endDate: '2030-03-31T00:00:00.000Z' });
+    await newPolicy();
+    pickPhoto();
+    expect(await screen.findByText(/no start date was found/)).toBeTruthy();
+    expect(screen.getByTestId('number').props.value).toBe('P-9');
+    expect(mockReadPaper).toHaveBeenCalledWith(VEHICLE_ID, 'insurance', expect.anything());
+
+    fireEvent.press(screen.getByText('Save'));
+    expect(await screen.findByText('Valid until 31 Mar 2030')).toBeTruthy();
+    expect(await screen.findByText('Insurance policy.jpg')).toBeTruthy();
+  });
+
+  it('keeps the photo to be saved when there is no signal to read it', async () => {
+    mockReadPaper.mockRejectedValueOnce(new OfflineError());
+    await newPolicy();
+    pickPhoto();
+    expect(await screen.findByText(/needs a signal/)).toBeTruthy();
+    expect(screen.getByText('Insurance policy.jpg is added with this paper.')).toBeTruthy();
+
+    mockReadPaper.mockResolvedValueOnce({ number: 'P-9' });
+    fireEvent.press(screen.getByText('Try again'));
+    expect(await screen.findByText(/Filled in from the file/)).toBeTruthy();
+    fireEvent.press(screen.getByText('Leave it out'));
+    expect(screen.queryByText(/is added with this paper/)).toBeNull();
+  });
+
+  it('sends a shared file to be read only when asked', async () => {
+    mockReadPaper.mockResolvedValue({ number: 'P-9' });
+    share();
+    fireEvent.press(await screen.findByText('A new paper'));
+    fireEvent.press(await screen.findByText('PUC certificate'));
+    const fillIn = await screen.findByText('Fill in from this file');
+    expect(mockReadPaper).not.toHaveBeenCalled();
+    fireEvent.press(fillIn);
+    await screen.findByText(/Filled in from the file/);
+    expect(screen.getByTestId('number').props.value).toBe('P-9');
+  });
+
+  it('offers no reading when the server cannot', async () => {
+    mockCanRead = false;
+    await newPolicy();
+    expect(screen.queryByText('From gallery')).toBeNull();
   });
 
   it('says why a file cannot be added', async () => {
