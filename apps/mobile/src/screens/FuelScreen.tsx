@@ -71,9 +71,7 @@ export function FuelScreen({ route, navigation }: Props) {
   }
   if (vehicleId) return <Message>You can no longer add to this vehicle.</Message>;
   if (open.length === 0) {
-    return (
-      <Message>There is no vehicle to add to yet. Add one on the Vehicle Vault website.</Message>
-    );
+    return <Message>There is no vehicle to add to yet. Add one from the Garage.</Message>;
   }
   return (
     <Screen>

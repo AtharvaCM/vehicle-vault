@@ -1,5 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { getInfoAsync } from 'expo-file-system/legacy';
+import { cacheDirectory, copyAsync, getInfoAsync } from 'expo-file-system/legacy';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -9,6 +9,13 @@ import { newId } from './id';
 /** The API's limit for one file. */
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_NAME = 180;
+/** What this app's own content providers are named after. */
+const APP_ID = 'app.vehiclevault.mobile';
+/**
+ * A file of an app's content provider, perhaps in another user profile (`10@`). The
+ * name must be written plainly: Android would decode `%61pp…` to `app…` after the check.
+ */
+const CONTENT_URI = /^content:\/\/(?:\d+@)?([\w.-]+)\//;
 /** Enough to read small print on a photographed page. */
 const MAX_EDGE = 2400;
 
@@ -58,6 +65,40 @@ export async function choosePdf(): Promise<NewFile[]> {
   ];
 }
 
+export type SharedFile = { uri: string; name: string; type: string };
+
+/**
+ * A file another app shared, brought into this one. Only what Android hands over from
+ * other apps: anything can open the link it comes by, and must not be able to name one
+ * of this app's own files.
+ */
+export async function takeShared({ uri, name, type }: SharedFile): Promise<NewFile> {
+  const isPdf = type === 'application/pdf';
+  if (!isPdf && !type.startsWith('image/')) {
+    throw new PickError('Only photos and PDFs can be added.');
+  }
+  const provider = CONTENT_URI.exec(uri)?.[1];
+  if (!provider || provider.startsWith(APP_ID)) {
+    throw new PickError('That file could not be read. Save it to your phone and add it from here.');
+  }
+  const id = newId();
+  const copy = `${cacheDirectory}shared-${id}`;
+  try {
+    await copyAsync({ from: uri, to: copy });
+  } catch {
+    // The leave to read it ends with the screen it came to.
+    throw new PickError('That file could not be read. Share it again.');
+  }
+  if (!isPdf) {
+    const image = await ImageManipulator.manipulate(copy).renderAsync();
+    const { width, height } = image;
+    return asJpeg({ uri: copy, width, height }, named(name || 'photo', 'jpg'));
+  }
+  const size = await sizeOf(copy);
+  if (size > MAX_BYTES) throw new PickError('Choose a PDF of 5 MB or less.');
+  return { id, name: named(name, 'pdf'), mimeType: type, size, uri: copy };
+}
+
 async function photos({ assets }: ImagePicker.ImagePickerResult, name: string) {
   const files: NewFile[] = [];
   for (const asset of assets ?? []) {
@@ -72,7 +113,7 @@ async function photos({ assets }: ImagePicker.ImagePickerResult, name: string) {
  * anew, it also loses where and when it was taken.
  */
 async function asJpeg(
-  { uri, width, height }: ImagePicker.ImagePickerAsset,
+  { uri, width, height }: Pick<ImagePicker.ImagePickerAsset, 'uri' | 'width' | 'height'>,
   name: string,
 ): Promise<NewFile> {
   const context = ImageManipulator.manipulate(uri);

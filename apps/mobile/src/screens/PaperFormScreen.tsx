@@ -8,10 +8,12 @@ import { Choice } from '../components/Choice';
 import { DateField } from '../components/DateField';
 import { Field } from '../components/Field';
 import { ListRow } from '../components/ListRow';
+import { Notice } from '../components/Notice';
 import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { canEdit } from '../lib/access';
+import type { NewFile } from '../lib/db/files';
 import type { LocalPaper } from '../lib/db/paperRow';
 import type { LocalVehicle } from '../lib/db/localStore';
 import { dayAsUtc, vehicleName } from '../lib/format';
@@ -29,12 +31,13 @@ import { PAPER_WORDS } from '../lib/papers';
 import type { RootParams } from '../navigation/types';
 import { usePaper, useVehicle } from '../state/account';
 import { PaperNotice } from './PaperNotice';
+import { addSharedFile } from './addSharedFile';
 import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'PaperForm'>;
 
 export function PaperFormScreen({ route, navigation }: Props) {
-  const { vehicleId, paperId } = route.params;
+  const { vehicleId, paperId, file } = route.params;
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: paper } = usePaper(paperId);
   const [chosen, setChosen] = useState<VehicleDocumentKind | null>(null);
@@ -70,7 +73,13 @@ export function PaperFormScreen({ route, navigation }: Props) {
     );
   }
   return (
-    <PaperForm kind={kind} vehicle={vehicle} paper={paper ?? undefined} navigation={navigation} />
+    <PaperForm
+      kind={kind}
+      vehicle={vehicle}
+      paper={paper ?? undefined}
+      file={file}
+      navigation={navigation}
+    />
   );
 }
 
@@ -78,11 +87,14 @@ function PaperForm({
   kind,
   vehicle,
   paper,
+  file,
   navigation,
 }: {
   kind: VehicleDocumentKind;
   vehicle: LocalVehicle;
   paper?: LocalPaper;
+  /** To go with a new paper. */
+  file?: NewFile;
   navigation: Props['navigation'];
 }) {
   const { isSaving, save } = useSave();
@@ -121,7 +133,10 @@ function PaperForm({
     const id = newId();
     // On to the paper itself, which is where its photo is added.
     return void save(
-      (store) => store.papers.add(id, vehicle.id, read.entry),
+      async (store) => {
+        await store.papers.add(id, vehicle.id, read.entry);
+        await addSharedFile(store, id, file);
+      },
       () => navigation.replace('Paper', { paperId: id }),
     );
   };
@@ -156,6 +171,7 @@ function PaperForm({
         </Text>
         <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
       </View>
+      {file ? <Notice tone="info">{`${file.name} is added with this paper.`}</Notice> : null}
       {paper?.error ? <PaperNotice paper={paper} onDone={() => navigation.goBack()} /> : null}
 
       <DateField

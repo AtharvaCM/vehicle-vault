@@ -11,6 +11,7 @@ import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { canEdit } from '../lib/access';
+import type { NewFile } from '../lib/db/files';
 import type { LocalVehicle } from '../lib/db/localStore';
 import type { LocalReminder } from '../lib/db/reminderRow';
 import type { LocalService } from '../lib/db/serviceRow';
@@ -26,12 +27,13 @@ import {
 import { serviceAskedFor, serviceOptions } from '../lib/services';
 import type { RootParams } from '../navigation/types';
 import { useReminder, useService, useVehicle } from '../state/account';
+import { addSharedFile } from './addSharedFile';
 import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'ServiceForm'>;
 
 export function ServiceFormScreen({ route, navigation }: Props) {
-  const { vehicleId, serviceId, reminderId } = route.params;
+  const { vehicleId, serviceId, reminderId, file } = route.params;
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: service } = useService(serviceId);
   const { data: reminder } = useReminder(reminderId);
@@ -55,6 +57,7 @@ export function ServiceFormScreen({ route, navigation }: Props) {
       vehicle={vehicle}
       service={service ?? undefined}
       reminder={reminder ?? undefined}
+      file={file}
       navigation={navigation}
     />
   );
@@ -64,12 +67,15 @@ function ServiceForm({
   vehicle,
   service,
   reminder,
+  file,
   navigation,
 }: {
   vehicle: LocalVehicle;
   service?: LocalService;
   /** What this service is done for. */
   reminder?: LocalReminder;
+  /** To go with a new service. */
+  file?: NewFile;
   navigation: Props['navigation'];
 }) {
   const { isSaving, save } = useSave();
@@ -108,7 +114,10 @@ function ServiceForm({
     const reminderId = reminder?.completedAt === null ? reminder.id : null;
     // On to the service itself, which is where the photo of its bill is added.
     return void save(
-      (store) => store.services.add(id, vehicle.id, { ...read.entry, reminderId }),
+      async (store) => {
+        await store.services.add(id, vehicle.id, { ...read.entry, reminderId });
+        await addSharedFile(store, id, file);
+      },
       () => navigation.replace('Service', { serviceId: id }),
     );
   };
@@ -128,6 +137,7 @@ function ServiceForm({
         <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
       </View>
 
+      {file ? <Notice tone="info">{`${file.name} is added with this service.`}</Notice> : null}
       {reminder?.completedAt === null ? (
         <Notice tone="info">{`Saving this marks “${reminder.title}” as done.`}</Notice>
       ) : null}

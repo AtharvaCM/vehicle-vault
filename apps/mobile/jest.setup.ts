@@ -34,7 +34,10 @@ jest.mock('react-native-android-widget', () => ({
   requestWidgetUpdate: jest.fn(async () => undefined),
 }));
 
+jest.mock('expo-sharing', () => ({ shareAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-file-system/legacy', () => ({
+  cacheDirectory: 'file:///cache/',
+  copyAsync: jest.fn(async () => undefined),
   deleteAsync: jest.fn(async () => undefined),
   downloadAsync: jest.fn(),
   getContentUriAsync: jest.fn(async (uri: string) => uri.replace('file:', 'content:')),
@@ -69,7 +72,11 @@ jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('expo-image-manipulator', () => {
   const context = {
     resize: jest.fn(),
-    renderAsync: async () => ({ saveAsync: async () => ({ uri: 'file:///cache/small.jpg' }) }),
+    renderAsync: async () => ({
+      width: 1200,
+      height: 1600,
+      saveAsync: async () => ({ uri: 'file:///cache/small.jpg' }),
+    }),
   };
   return { ImageManipulator: { manipulate: () => context }, SaveFormat: { JPEG: 'jpeg' } };
 });
