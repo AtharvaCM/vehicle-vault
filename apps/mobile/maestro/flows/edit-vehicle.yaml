@@ -10,7 +10,6 @@ appId: app.vehiclevault.mobile
 - scrollUntilVisible:
     element:
       id: 'nickname'
-    centerElement: true
 - tapOn:
     id: 'nickname'
 - eraseText
@@ -42,7 +41,6 @@ appId: app.vehiclevault.mobile
 - scrollUntilVisible:
     element:
       id: 'nickname'
-    centerElement: true
 # Put back, for the flows that look for it by name.
 - tapOn:
     id: 'nickname'
