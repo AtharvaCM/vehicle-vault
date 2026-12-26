@@ -41,18 +41,22 @@ module.exports = (config) =>
           'import android.content.Intent\n',
           'import android.content.Intent\nimport android.net.Uri\nimport android.provider.OpenableColumns\n',
         )
-        .replace(ON_CREATE, `    setIntent(asLink(intent))\n${ON_CREATE}`)
+        .replace(
+          ON_CREATE,
+          `    setIntent(asLink(intent, savedInstanceState != null))\n${ON_CREATE}`,
+        )
         .replace(
           ON_NEW_INTENT,
-          '    val link = asLink(intent)\n    setIntent(link)\n    super.onNewIntent(link)\n',
+          '    val link = asLink(intent, false)\n    setIntent(link)\n    super.onNewIntent(link)\n',
         )
         .replace(
           BEFORE,
           `  // plugins/withShareTarget.js
-  private fun asLink(intent: Intent): Intent {
+  private fun asLink(intent: Intent, isRestored: Boolean): Intent {
     if (intent.action != Intent.ACTION_SEND) return intent
-    // Reopened from the recent apps, which hands over the same file once more.
-    if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+    // Reopened from the recent apps, or brought back after Android stopped it. Either
+    // hands over the first file once more.
+    if (isRestored || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
       return Intent(Intent.ACTION_MAIN)
     }
     @Suppress("DEPRECATION")
