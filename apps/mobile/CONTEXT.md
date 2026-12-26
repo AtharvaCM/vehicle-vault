@@ -17,13 +17,14 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 
 ## Architecture
 
-- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. Two things need a signal, both in `state/account.tsx`: reading a photo of a pump (`readPump`), and adding a vehicle (`addVehicle`, with the catalog's makes and models from `useCatalog`). TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
+- **Screens never call the API.** They read and write `LocalStore` (SQLite); `SyncEngine` carries changes both ways. Three things need a signal, all in `state/account.tsx`: reading a photo of a pump (`readPump`), adding a vehicle (`addVehicle`, with the catalog's makes and models from `useCatalog`), and changing its details (`editVehicle`, which sends only the fields that changed and no version). TanStack Query caches the SQLite reads, and everything is read again after a write or a sync.
 - **`SyncedTable`** holds the offline rules once, for fuel logs, reminders, services and papers alike. A new kind of record is a `TableShape` and a `Route`.
 - **Files** belong to a paper or a service, their owner. They never change, so they are only added and deleted (`Files`). Contents are in the app's private folder, one per account; `reconcile` makes folder and rows agree after each sync. Files of current papers are fetched ahead, those of earlier ones and of services when asked for.
 - **Photos are rewritten** before they are kept: JPEG, 2400 px at most, no location. PDFs go as they are, up to the API's 5 MB.
 - **Sync** is push, then pull (server side: `apps/api/docs/adr/0006-offline-sync.md`). Creates carry a UUID made here, so sending one twice is safe. Updates carry `If-Match`; deletes do not, because a delete wins over an edit made elsewhere.
-- **Sync runs** at start, on return to the app, on reconnect, after a save, and on pull to refresh. Not in the background.
+- **Sync runs** at start, on return to the app, on reconnect, after a save, and on pull to refresh. With the app closed, Android runs it about hourly when there is a network (`state/backgroundSync.ts`); it decides when, and a force-stopped app gets no runs.
 - **One database file per account** (`vv-<userId>.db`). Signing out empties it, unless something in it is unsent.
+- **One account per process** (`state/currentAccount.ts`), shared by the screens and the background sync. A second client would spend the same refresh token, which ends the session.
 - **Only the server ends a session.** A refresh that cannot get through leaves the user signed in.
 - **The widget draws from a snapshot** in `expo-sqlite/kv-store`, not from the account's database. A tap opens `vehiclevault://fuel/new?vehicleId=…`.
 - **Due dates are judged on the phone** (`src/lib/due.ts`) by the API's rules in `reminder-status.ts` and `due-items.ts`. Change them together.
@@ -33,7 +34,7 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 - **A service logged from a reminder** carries its id (`services.reminder_id`) and the server completes the reminder, counting the next from that service. Until then `LocalStore` shows the reminder as done.
 - **A reading entered by itself** waits in `vehicles.new_odometer`, apart from the server's copy in `data`, which the feed overwrites. It only ever moves the odometer on: one the server refuses is out of date, so it is dropped, not shown as refused.
 - **Costs and economy are worked out on the phone** (`src/lib/costs.ts`, `economy.ts`) by the API's rules in `analytics.service.ts` and `fuel-economy.ts`. Change them together. Costs cover fuel, services and insurance premiums only: accessories, claims and loans are not synced, and the screen says so.
-- **Alerts** (`src/lib/alerts.ts`) are set again after each write and sync that changes them, and at each start: a week before and on the day, at 9:00. They need no signal, but know only what the last sync brought. A reminder due only at a reading has none.
+- **Alerts** (`src/lib/alerts.ts`) are set again after each write and sync that changes them, and at each start: a week before and on the day, at 9:00. They need no signal, but know only what the last sync brought, in the background or not. A reminder due only at a reading has none.
 - **Native projects are generated** (`expo prebuild`) and not committed. Change `app.json` or `plugins/`, never `android/`.
 - **A newly synced kind of record** needs a migration that clears the cursor, or phones already past it never receive what was there before.
 - **Local schema changes** are appended to `MIGRATIONS` in `src/lib/db/database.ts`; one that has shipped is never edited.

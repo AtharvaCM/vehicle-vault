@@ -260,6 +260,16 @@ export class LocalStore {
     return this.write(() => this.putVehicle(vehicle, role));
   }
 
+  /** One changed on the server from here. The user's role in it is as it was. */
+  putVehicleFromServer(vehicle: Vehicle): Promise<void> {
+    return this.write(async () => {
+      await this.db.runAsync('UPDATE vehicles SET data = ? WHERE id = ?', [
+        JSON.stringify(vehicle),
+        vehicle.id,
+      ]);
+    });
+  }
+
   newOdometers(): Promise<{ id: string; reading: number }[]> {
     return this.db.getAllAsync(
       `SELECT id, new_odometer AS reading FROM vehicles

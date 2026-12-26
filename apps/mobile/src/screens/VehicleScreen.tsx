@@ -1,5 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FuelType } from '@vehicle-vault/shared';
+import { useEffect } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -41,6 +42,25 @@ export function VehicleScreen({
   const { data: papers } = usePapers(vehicleId);
   const { data: reminders } = useReminders(vehicleId);
   const { data: services } = useServices(vehicleId);
+
+  const isEditable = Boolean(vehicle && canEdit(vehicle));
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight: isEditable
+        ? () => (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={12}
+              onPress={() => navigation.navigate('EditVehicle', { vehicleId })}
+            >
+              <Text variant="strong" tone="brand">
+                Edit
+              </Text>
+            </Pressable>
+          )
+        : undefined,
+    });
+  }, [navigation, vehicleId, isEditable]);
 
   if (!papers || !reminders || !services || !logs || vehicle === undefined) return null;
   if (vehicle === null) {
@@ -101,6 +121,11 @@ export function VehicleScreen({
               title="Service history"
               lines={[servicesSummary(services), service ? recordStatus(service) : null]}
               onPress={() => navigation.navigate('Services', { vehicleId })}
+            />
+            <ListRow
+              title="Full history"
+              lines={[{ words: 'Search fill-ups, services and papers', tone: 'fg2' }]}
+              onPress={() => navigation.navigate('History', { vehicleId })}
             />
             <ListRow
               title="Costs"

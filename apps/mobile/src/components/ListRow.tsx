@@ -6,14 +6,20 @@ import { type Palette, radius, usePalette } from './theme';
 
 type Line = { words: string; tone: keyof Palette };
 
-type Props = { title: string; lines?: (Line | null)[]; onPress: () => void };
+type Props = {
+  title: string;
+  lines?: (Line | null)[];
+  /** Left out, it opens nothing. */
+  onPress?: () => void;
+};
 
 /** A card that opens something: what it is, and a line or two on how it stands. */
 export function ListRow({ title, lines = [], onPress }: Props) {
   const palette = usePalette();
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={onPress ? 'button' : undefined}
+      disabled={!onPress}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -30,7 +36,7 @@ export function ListRow({ title, lines = [], onPress }: Props) {
           ) : null,
         )}
       </View>
-      <Icon name="chevron" color={palette.fg3} />
+      {onPress ? <Icon name="chevron" color={palette.fg3} /> : null}
     </Pressable>
   );
 }

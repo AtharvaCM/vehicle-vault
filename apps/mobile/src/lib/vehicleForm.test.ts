@@ -1,7 +1,20 @@
-import { INVALID_REGISTRATION_MESSAGE, VehicleCreateRequestSchema } from '@vehicle-vault/shared';
+import {
+  FuelType,
+  INVALID_REGISTRATION_MESSAGE,
+  type Vehicle,
+  VehicleCreateRequestSchema,
+  VehicleType,
+  VehicleUpdateSchema,
+} from '@vehicle-vault/shared';
 
 import { newId } from './id';
-import { emptyVehicle, readOdometer, readVehicleForm } from './vehicleForm';
+import {
+  emptyVehicle,
+  readOdometer,
+  readVehicleForm,
+  vehicleChanges,
+  vehicleValues,
+} from './vehicleForm';
 
 jest.mock('./id', () => ({ newId: () => '33333333-3333-4333-8333-333333333333' }));
 
@@ -63,5 +76,40 @@ describe('readOdometer', () => {
     });
     expect(readOdometer('12000.5', 12_000)).toHaveProperty('error');
     expect(readOdometer('', 12_000)).toEqual({ error: 'Enter the odometer reading' });
+  });
+});
+
+describe('vehicleChanges', () => {
+  const vehicle: Vehicle = {
+    id: 'v',
+    registrationNumber: 'MH12AB1234',
+    make: 'Hyundai',
+    model: 'Creta',
+    variant: 'SX',
+    year: 2022,
+    vehicleType: VehicleType.Car,
+    fuelType: FuelType.Petrol,
+    nickname: 'Blue',
+    odometer: 12_000,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const edit = (changes: Partial<ReturnType<typeof vehicleValues>>) => {
+    const read = readVehicleForm({ ...vehicleValues(vehicle), ...changes }, now);
+    if ('errors' in read) throw new Error(JSON.stringify(read.errors));
+    return vehicleChanges(vehicle, read.vehicle);
+  };
+
+  it('has nothing to send for a form left as it was', () => expect(edit({})).toEqual({}));
+
+  it('names only what changed, and clears a nickname with null', () => {
+    expect(edit({ year: '2023' })).toEqual({ year: 2023 });
+    expect(edit({ nickname: ' ' })).toEqual({ nickname: null });
+  });
+
+  it('drops the trim with the model it was of, as the API takes it', () => {
+    const changes = edit({ model: 'Venue' });
+    expect(changes).toEqual({ model: 'Venue', variant: null });
+    expect(VehicleUpdateSchema.safeParse(changes).success).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ import {
 } from '@vehicle-vault/shared';
 import { z } from 'zod';
 
+import { withoutBlankText } from '../api/blankText';
 import { ApiError, OfflineError, SessionExpiredError } from '../api/errors';
 import type { SessionClient } from '../api/sessionClient';
 import { type FuelEntry, fromApi } from '../db/fuelLogRow';
@@ -369,20 +370,6 @@ function fileFromApi(file: z.infer<typeof FileSchema>): ServerFile[] {
 /** Nulls and all, so that a note cleared here is cleared there; only full tank cannot be null. */
 function fuelLogUpdate({ isFullTank, ...entry }: FuelEntry) {
   return isFullTank === null ? entry : { ...entry, isFullTank };
-}
-
-/**
- * The API still holds "" where a form once stored an empty field, which the shared
- * schemas refuse. Left in, one such note would keep the whole garage from arriving.
- */
-function withoutBlankText(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutBlankText);
-  if (typeof value !== 'object' || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, field]) => typeof field !== 'string' || field.trim() !== '')
-      .map(([key, field]) => [key, withoutBlankText(field)]),
-  );
 }
 
 function withoutBlanks(entry: object) {

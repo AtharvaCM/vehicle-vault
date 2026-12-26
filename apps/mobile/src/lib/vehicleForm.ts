@@ -3,12 +3,13 @@ import {
   FuelType,
   INVALID_REGISTRATION_MESSAGE,
   isValidRegistrationNumber,
+  type Vehicle,
   VehicleType,
 } from '@vehicle-vault/shared';
 import { z } from 'zod';
 
 import { parseNumber } from './fuelForm';
-import { kilometres } from './format';
+import { kilometres, plate } from './format';
 
 export type VehicleFormValues = {
   vehicleType: VehicleType;
@@ -102,6 +103,45 @@ export function readVehicleForm(
   // Next year's models are sold from the autumn before.
   if (result.data.year > now.getFullYear() + 1) return { errors: { year: 'Check the year' } };
   return { vehicle: result.data };
+}
+
+export type VehicleChanges = Partial<Omit<NewVehicle, 'odometer' | 'nickname'>> & {
+  nickname?: string | null;
+  variant?: null;
+};
+
+export const vehicleValues = (vehicle: Vehicle): VehicleFormValues => ({
+  vehicleType: vehicle.vehicleType,
+  registrationNumber: plate(vehicle.registrationNumber),
+  make: vehicle.make,
+  model: vehicle.model,
+  year: String(vehicle.year),
+  fuelType: vehicle.fuelType,
+  odometer: String(vehicle.odometer),
+  nickname: vehicle.nickname ?? '',
+});
+
+/**
+ * What an edit changed, and nothing else: naming the make or model again would have
+ * the server look the vehicle up in its catalog afresh. The reading is not among it;
+ * that has a screen of its own.
+ */
+export function vehicleChanges(before: Vehicle, after: NewVehicle): VehicleChanges {
+  const changes: VehicleChanges = {};
+  if (after.registrationNumber !== compactRegistrationNumber(before.registrationNumber)) {
+    changes.registrationNumber = after.registrationNumber;
+  }
+  if (after.make !== before.make) changes.make = after.make;
+  if (after.model !== before.model) changes.model = after.model;
+  if (after.year !== before.year) changes.year = after.year;
+  if (after.vehicleType !== before.vehicleType) changes.vehicleType = after.vehicleType;
+  if (after.fuelType !== before.fuelType) changes.fuelType = after.fuelType;
+  if ((after.nickname ?? null) !== (before.nickname ?? null)) {
+    changes.nickname = after.nickname ?? null;
+  }
+  // The trim belonged to the model it was.
+  if (before.variant && (changes.make || changes.model)) changes.variant = null;
+  return changes;
 }
 
 /** A new reading for a vehicle, which can only move on from the last one. */

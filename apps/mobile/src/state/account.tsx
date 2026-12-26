@@ -12,27 +12,29 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
-import { type AuthUser, VehicleRole, VehicleSchema, type VehicleType } from '@vehicle-vault/shared';
+import { VehicleRole, VehicleSchema, type VehicleType } from '@vehicle-vault/shared';
 
-import { clearAlerts, updateAlerts } from '../lib/alerts';
-import { download } from '../lib/api/download';
-import { SessionClient } from '../lib/api/sessionClient';
+import { withoutBlankText } from '../lib/api/blankText';
 import { forgetGoogleAccount } from '../lib/auth/google';
 import { type Session, sessionStore } from '../lib/auth/session';
 import type { LocalFile, NewFile } from '../lib/db/files';
 import type { LocalStore } from '../lib/db/localStore';
-import { openStore } from '../lib/db/openStore';
 import { upcoming } from '../lib/due';
 import { type CatalogName, catalogNames, catalogTypes } from '../lib/catalog';
-import { apiBaseUrl } from '../lib/env';
 import { dayAsUtc } from '../lib/format';
 import { type PumpReading, readingFrom } from '../lib/pumpPhoto';
 import { reportError } from '../lib/sentry';
-import { SyncEngine, type SyncOutcome } from '../lib/sync/syncEngine';
-import type { NewVehicle } from '../lib/vehicleForm';
-import { clearWidgets, updateWidgets } from '../widget/widgetData';
-
-type Account = { user: AuthUser; store: LocalStore; client: SessionClient; engine: SyncEngine };
+import type { SyncOutcome } from '../lib/sync/syncEngine';
+import type { NewVehicle, VehicleChanges } from '../lib/vehicleForm';
+import { startBackgroundSync, stopBackgroundSync } from './backgroundSync';
+import {
+  type Account,
+  closeAccount,
+  currentAccount,
+  onSessionEnded,
+  signInAs,
+  updateOutside,
+} from './currentAccount';
 
 type AccountState = {
   status: 'loading' | 'signed-out' | 'signed-in';
@@ -61,65 +63,58 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     account: null,
     endedMessage: null,
   });
-  const current = useRef<Account | null>(null);
-
-  const leave = useCallback(
-    async (endedMessage: string | null) => {
-      current.current = null;
+  const showSignedOut = useCallback(
+    (endedMessage: string | null) => {
       queryClient.clear();
       setState({ status: 'signed-out', account: null, endedMessage });
-      await Promise.all([sessionStore.clear(), clearWidgets(), clearAlerts()]);
+      stopBackgroundSync().catch((error: unknown) => reportError('background', error));
     },
     [queryClient],
   );
 
-  const enter = useCallback(
-    async (session: Session) => {
-      const store = await openStore(session.user.id);
-      const hooks = {
-        onRefreshed: sessionStore.save,
-        // What is on the phone stays: signing in again picks up where it was.
-        onExpired: () => void leave('Your session has ended. Sign in again to keep syncing.'),
-      };
-      const client = new SessionClient(apiBaseUrl(), session, hooks, download);
-      const engine = new SyncEngine(client, store, (error) => reportError('sync', error));
-      const account = { user: session.user, store, client, engine };
-      current.current = account;
+  const show = useCallback(
+    (account: Account) => {
       queryClient.clear();
       setState({ status: 'signed-in', account, endedMessage: null });
+      startBackgroundSync().catch((error: unknown) => reportError('background', error));
     },
-    [leave, queryClient],
+    [queryClient],
   );
 
   useEffect(() => {
-    sessionStore
-      .load()
-      .then((session) => (session ? enter(session) : leave(null)))
-      .catch((error: unknown) => {
-        reportError('start', error);
-        return leave(null);
-      });
-  }, [enter, leave]);
+    const stop = onSessionEnded(showSignedOut);
+    const start = async () => {
+      const account = await currentAccount();
+      if (account) return show(account);
+      const endedMessage = await sessionStore.endedMessage();
+      showSignedOut(endedMessage);
+      await closeAccount(endedMessage);
+    };
+    start().catch((error: unknown) => {
+      reportError('start', error);
+      showSignedOut(null);
+      return closeAccount();
+    });
+    return stop;
+  }, [show, showSignedOut]);
 
   const value = useMemo<AccountState>(
     () => ({
       ...state,
-      signIn: async (session) => {
-        await sessionStore.save(session);
-        await enter(session);
-      },
+      signIn: async (session) => show(await signInAs(session)),
       signOut: async () => {
-        const account = current.current;
+        const { account } = state;
         if (!account) return;
         const ended = account.client.signOut();
         // Changes that never got out are kept for the next time this account signs in.
         const { unsent } = await account.store.counts();
         if (unsent === 0) await account.store.wipe();
-        await leave(null);
+        showSignedOut(null);
+        await closeAccount();
         await Promise.all([ended, forgetGoogleAccount()]);
       },
     }),
-    [state, enter, leave],
+    [state, show, showSignedOut],
   );
 
   return (
@@ -156,6 +151,8 @@ type SyncState = {
   readPump: (photo: NewFile) => Promise<PumpReading | null>;
   /** Adds a vehicle on the server, which needs a signal, then here. Safe to repeat with the same id. */
   addVehicle: (id: string, vehicle: NewVehicle) => Promise<void>;
+  /** Changes a vehicle's details on the server, which needs a signal, then here. */
+  editVehicle: (id: string, changes: VehicleChanges) => Promise<void>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -185,10 +182,7 @@ function SyncProvider({
     if (!isHere.current) return;
     await client.invalidateQueries();
     if (!isHere.current) return;
-    await Promise.all([
-      updateWidgets(account.store).catch((error: unknown) => reportError('widget', error)),
-      updateAlerts(account.store).catch((error: unknown) => reportError('alerts', error)),
-    ]);
+    await updateOutside(account.store);
   }, [account, client]);
 
   const sync = useCallback(async () => {
@@ -242,6 +236,22 @@ function SyncProvider({
     [account, sync],
   );
 
+  const editVehicle = useCallback(
+    async (id: string, changes: VehicleChanges) => {
+      // Only what was changed, and no version: a fill-up elsewhere moves the version on
+      // too, and is no reason to refuse a new nickname.
+      const answer = await account.client.call(`/vehicles/${id}`, {
+        method: 'PATCH',
+        body: changes,
+      });
+      const vehicle = VehicleSchema.parse(withoutBlankText(answer));
+      await account.store.putVehicleFromServer(vehicle);
+      await refresh();
+      void sync();
+    },
+    [account, refresh, sync],
+  );
+
   useEffect(() => {
     // NetInfo answers at once with the state now, which covers the first sync.
     const stopNet = NetInfo.addEventListener(({ isConnected }) => {
@@ -258,8 +268,18 @@ function SyncProvider({
   }, [sync]);
 
   const value = useMemo(
-    () => ({ account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle }),
-    [account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle],
+    () => ({
+      account,
+      isSyncing,
+      outcome,
+      sync,
+      change,
+      fetchFile,
+      readPump,
+      addVehicle,
+      editVehicle,
+    }),
+    [account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle, editVehicle],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
