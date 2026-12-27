@@ -16,6 +16,7 @@ import {
   type MaintenanceFillPlan,
   type MaintenanceFillResult,
   type MaintenanceInvoiceExtractionDraft,
+  getLineItemBreakdown,
   MaintenanceCategory,
   MaintenanceLineItemKind,
   MaintenanceRecordStatus,
@@ -33,7 +34,7 @@ import { ExtractionService } from '../extraction/extraction.service';
 import { MaintenanceService } from '../maintenance/maintenance.service';
 import { VehicleLoansService } from '../vehicle-loans/vehicle-loans.service';
 import { VehicleAccessService } from '../vehicles/vehicle-access.service';
-import { getLineItemBreakdown, planMaintenanceFill } from './maintenance-fill';
+import { planMaintenanceFill } from './maintenance-fill';
 
 const MAINTENANCE_EXTRACTION_KIND = 'maintenance_invoice';
 
@@ -166,6 +167,20 @@ export class AttachmentsService {
         this.extractionService.isAvailable &&
         this.extractionService.hasKind(MAINTENANCE_EXTRACTION_KIND),
     };
+  }
+
+  /** Reads a bill that belongs to no record yet. Nothing is kept: the caller's form is filled in. */
+  scanBill(file: AttachmentUploadFile) {
+    return this.extractionService.extract<MaintenanceInvoiceExtractionDraft>(
+      MAINTENANCE_EXTRACTION_KIND,
+      [
+        normalizeExtractionImageOrientation({
+          buffer: file.buffer,
+          mimeType: file.mimetype,
+          name: file.originalname,
+        }),
+      ],
+    );
   }
 
   private get extractionAvailable(): boolean {

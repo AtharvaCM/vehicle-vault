@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Delete,
   Body,
@@ -7,10 +8,11 @@ import {
   Post,
   Res,
   StreamableFile,
+  UploadedFile,
   UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { AuthUser } from '@vehicle-vault/shared';
 
 import { CurrentUser } from '../../common/auth/decorators/current-user.decorator';
@@ -35,6 +37,26 @@ export class AttachmentsController {
   @Get('attachments/extraction/status')
   async getExtractionStatus() {
     return successResponse(this.attachmentsService.getExtractionStatus());
+  }
+
+  @Post('maintenance-records/scan')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: ATTACHMENTS_MAX_FILE_SIZE_BYTES, files: 1 },
+      fileFilter: attachmentFileFilter,
+    }),
+  )
+  async scanBill(@UploadedFile() file: AttachmentUploadFile | undefined) {
+    if (!file) {
+      throw new BadRequestException('A "file" multipart field is required.');
+    }
+    return this.attachmentsService.scanBill(file);
+  }
+
+  /** Apart from `attachments/extraction/status`: an API without the scan above answers 404. */
+  @Get('maintenance-records/scan/status')
+  async getBillScanStatus() {
+    return this.attachmentsService.getExtractionStatus();
   }
 
   @Get('maintenance-records/:recordId/attachments')

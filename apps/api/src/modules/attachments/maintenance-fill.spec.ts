@@ -1,5 +1,6 @@
 import {
   AttachmentExtractionStatus,
+  getLineItemBreakdown,
   MaintenanceCategory,
   MaintenanceLineItemKind,
   MaintenanceRecordStatus,
@@ -9,7 +10,7 @@ import {
 } from '@vehicle-vault/shared';
 import { describe, expect, it } from 'vitest';
 
-import { getLineItemBreakdown, planMaintenanceFill } from './maintenance-fill';
+import { planMaintenanceFill } from './maintenance-fill';
 
 /** What the dashboard's quick log saves: date, odometer and cost, category `other`. */
 const quickLog: MaintenanceRecord = {
