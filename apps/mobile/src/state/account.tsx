@@ -12,7 +12,12 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
-import { VehicleRole, VehicleSchema, type VehicleType } from '@vehicle-vault/shared';
+import {
+  VehicleRole,
+  VehicleSchema,
+  type VehicleType,
+  type VehicleDocumentKind,
+} from '@vehicle-vault/shared';
 
 import { withoutBlankText } from '../lib/api/blankText';
 import { forgetGoogleAccount } from '../lib/auth/google';
@@ -22,6 +27,7 @@ import type { LocalStore } from '../lib/db/localStore';
 import { upcoming } from '../lib/due';
 import { type CatalogName, catalogNames, catalogTypes } from '../lib/catalog';
 import { dayAsUtc } from '../lib/format';
+import { type PaperReading, paperReadingFrom } from '../lib/paperReading';
 import { type PumpReading, readingFrom } from '../lib/pumpPhoto';
 import { reportError } from '../lib/sentry';
 import type { SyncOutcome } from '../lib/sync/syncEngine';
@@ -149,6 +155,12 @@ type SyncState = {
   fetchFile: (file: LocalFile) => Promise<void>;
   /** Has the server read a photo of a pump. Null if it shows no fill-up. */
   readPump: (photo: NewFile) => Promise<PumpReading | null>;
+  /** Reads the details off a photo or PDF of a paper. Null if there were none to be read. */
+  readPaper: (
+    vehicleId: string,
+    kind: VehicleDocumentKind,
+    file: NewFile,
+  ) => Promise<PaperReading | null>;
   /** Adds a vehicle on the server, which needs a signal, then here. Safe to repeat with the same id. */
   addVehicle: (id: string, vehicle: NewVehicle) => Promise<void>;
   /** Changes a vehicle's details on the server, which needs a signal, then here. */
@@ -223,6 +235,19 @@ function SyncProvider({
     [account],
   );
 
+  const readPaper = useCallback(
+    async (vehicleId: string, kind: VehicleDocumentKind, { uri, name, mimeType: type }: NewFile) =>
+      paperReadingFrom(
+        kind,
+        await account.client.call(`/vehicles/${vehicleId}/documents/scan?kind=${kind}`, {
+          method: 'POST',
+          file: { uri, name, type },
+          fileField: 'file',
+        }),
+      ),
+    [account],
+  );
+
   const addVehicle = useCallback(
     async (id: string, vehicle: NewVehicle) => {
       const answer = await account.client.call('/vehicles', {
@@ -276,10 +301,22 @@ function SyncProvider({
       change,
       fetchFile,
       readPump,
+      readPaper,
       addVehicle,
       editVehicle,
     }),
-    [account, isSyncing, outcome, sync, change, fetchFile, readPump, addVehicle, editVehicle],
+    [
+      account,
+      isSyncing,
+      outcome,
+      sync,
+      change,
+      fetchFile,
+      readPump,
+      readPaper,
+      addVehicle,
+      editVehicle,
+    ],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
@@ -326,6 +363,17 @@ export function useCanReadPump(): boolean {
   });
   return (data as { available?: boolean } | undefined)?.available !== false;
 }
+
+/** Not once the server has said it cannot. */
+export function useCanReadPaper(vehicleId: string, kind: VehicleDocumentKind): boolean {
+  const { account } = useSync();
+  const { data } = useQuery({
+    queryKey: [account.user.id, 'can-read-paper', kind],
+    queryFn: () => account.client.call(`/vehicles/${vehicleId}/documents/scan/status?kind=${kind}`),
+  });
+  return (data as { available?: boolean } | undefined)?.available !== false;
+}
+
 /** The makes the catalog has for a type, or the models of one. Empty with no signal. */
 export function useCatalog(type: VehicleType, make?: string): CatalogName[] {
   const { account } = useSync();

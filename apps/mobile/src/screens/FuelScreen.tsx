@@ -34,7 +34,7 @@ import {
   readFuelForm,
 } from '../lib/fuelForm';
 import { newId } from '../lib/id';
-import { withReading } from '../lib/pumpPhoto';
+import { withReading } from '../lib/withReading';
 import type { RootParams } from '../navigation/types';
 import { useCanReadPump, useFuelLog, useVehicles } from '../state/account';
 import { PumpPhoto } from './PumpPhoto';

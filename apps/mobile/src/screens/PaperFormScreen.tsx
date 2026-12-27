@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { VehicleDocumentKind } from '@vehicle-vault/shared';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { Button } from '../components/Button';
@@ -8,7 +8,6 @@ import { Choice } from '../components/Choice';
 import { DateField } from '../components/DateField';
 import { Field } from '../components/Field';
 import { ListRow } from '../components/ListRow';
-import { Notice } from '../components/Notice';
 import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
@@ -28,8 +27,10 @@ import {
   WARRANTY_TYPES,
 } from '../lib/paperForm';
 import { PAPER_WORDS } from '../lib/papers';
+import { withReading } from '../lib/withReading';
 import type { RootParams } from '../navigation/types';
 import { usePaper, useVehicle } from '../state/account';
+import { PaperFile } from './PaperFile';
 import { PaperNotice } from './PaperNotice';
 import { addSharedFile } from './addSharedFile';
 import { useSave } from './useSave';
@@ -102,6 +103,8 @@ function PaperForm({
     paper ? paperFormFrom(paper) : emptyPaper(dayAsUtc(new Date())),
   );
   const [errors, setErrors] = useState<PaperFormErrors>({});
+  const [added, setAdded] = useState<NewFile | null>(file ?? null);
+  const beforeReading = useRef(values);
   const words = PAPER_WORDS[kind];
 
   const set = (field: keyof PaperFormValues) => (value: string | null) => {
@@ -131,11 +134,11 @@ function PaperForm({
       );
     }
     const id = newId();
-    // On to the paper itself, which is where its photo is added.
+    // On to the paper itself, which is where more photos are added.
     return void save(
       async (store) => {
         await store.papers.add(id, vehicle.id, read.entry);
-        await addSharedFile(store, id, file);
+        await addSharedFile(store, id, added);
       },
       () => navigation.replace('Paper', { paperId: id }),
     );
@@ -171,8 +174,23 @@ function PaperForm({
         </Text>
         <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
       </View>
-      {file ? <Notice tone="info">{`${file.name} is added with this paper.`}</Notice> : null}
       {paper?.error ? <PaperNotice paper={paper} onDone={() => navigation.goBack()} /> : null}
+
+      {paper ? null : (
+        <PaperFile
+          kind={kind}
+          vehicleId={vehicle.id}
+          file={added}
+          onFile={setAdded}
+          onStart={() => {
+            beforeReading.current = values;
+          }}
+          onRead={(reading) => {
+            setValues((current) => withReading(current, beforeReading.current, reading));
+            setErrors({});
+          }}
+        />
+      )}
 
       <DateField
         label={kind === 'insurance' ? 'End date' : 'End date (leave empty if it has none)'}

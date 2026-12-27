@@ -1,0 +1,25 @@
+# A photo from the gallery fills a new paper in and is kept with it. The reading is
+# fake-gemini.mjs's; what is real is the picker, the upload and the form.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Papers.*'
+- tapOn: 'Add a paper'
+- tapOn: 'PUC certificate'
+- tapOn: 'From gallery'
+- tapOn: '(Photo|Media item) taken on.*'
+- extendedWaitUntil:
+    visible: 'Filled in from the file.*'
+    timeout: 60000
+- takeScreenshot: read-paper
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'Valid until 9 Jan 2030'
+    timeout: 20000
+- assertVisible: 'MH01203'
+- scrollUntilVisible:
+    element: 'PUC certificate.jpg'
