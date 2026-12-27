@@ -1,3 +1,10 @@
+# [1.130.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.129.0...v1.130.0) (2026-12-27)
+
+
+### Features
+
+* **mobile:** fill a new paper in from a photo or PDF of it ([0728e75](https://github.com/AtharvaCM/vehicle-vault/commit/0728e75643a39cdd907ff73ff75549f19e2fe4ef))
+
 # [1.129.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.128.0...v1.129.0) (2026-12-26)
 
 
