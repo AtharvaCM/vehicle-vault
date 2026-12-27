@@ -1,0 +1,26 @@
+# A service the web read from a bill and left as a draft is confirmed here with no signal.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Service history.*'
+- scrollUntilVisible:
+    element: 'Wheel alignment.*Draft, not confirmed yet.*'
+- tapOn: 'Wheel alignment.*Draft, not confirmed yet.*'
+- scrollUntilVisible:
+    element: 'Check and confirm'
+- tapOn: 'Check and confirm'
+- takeScreenshot: confirm-draft
+- tapOn: 'Confirm'
+- assertNotVisible: 'This is a draft.*'
+- back
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    notVisible: '.*not sent yet.*'
+    timeout: 60000
+- assertVisible: 'Wheel alignment.*'
+- assertNotVisible: '.*Draft, not confirmed yet.*'

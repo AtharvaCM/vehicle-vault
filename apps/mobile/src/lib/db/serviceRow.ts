@@ -1,8 +1,12 @@
 import {
+  getLineItemBreakdown,
   type MaintenanceCategory,
+  type MaintenanceLineItemCreateSchema,
   type MaintenanceRecord,
   MaintenanceRecordStatus,
+  MaintenanceSource,
 } from '@vehicle-vault/shared';
+import type { z } from 'zod';
 
 import { HAS_UNSENT_FILE } from './files';
 import type { LocalRecord, ServerRecord, SyncColumns, TableShape } from './syncedTable';
@@ -15,12 +19,19 @@ export type ServiceItem = {
   total: number | null;
 };
 
-/** What the web app can record and this one only shows. Never sent, so never changed from here. */
+/** One line of a bill read here, as the API takes it. */
+export type BillLine = z.infer<typeof MaintenanceLineItemCreateSchema>;
+
+/** What this app shows but has no fields for. It goes out only with a create, never with an edit. */
 export type ServiceDetails = {
-  /** Read from a bill, and not yet confirmed on the web. */
+  /** Read from a bill, and not yet confirmed. */
   isDraft: boolean;
+  /** Was a draft until it was confirmed here. The server has yet to hear of it. */
+  isConfirming?: boolean;
   invoiceNumber: string | null;
   items: ServiceItem[];
+  /** Of a new service filled in from its bill: the lines in full, until the server has them. */
+  readLines?: BillLine[];
 };
 
 export type ServiceEntry = {
@@ -87,11 +98,30 @@ export function serviceFromApi(record: MaintenanceRecord): ServerService {
 export function serviceBody({
   date,
   workshop,
-  details: _details,
+  details,
   reminderId: _reminderId,
   ...entry
 }: ServiceEntry) {
-  return { ...entry, serviceDate: date, workshopName: workshop };
+  return {
+    ...entry,
+    serviceDate: date,
+    workshopName: workshop,
+    ...(details.isConfirming ? { status: MaintenanceRecordStatus.Confirmed } : {}),
+  };
+}
+
+/** With the bill it was filled in from, if it was. */
+export function newServiceBody(entry: ServiceEntry) {
+  const { reminderId, details } = entry;
+  const body = { ...serviceBody(entry), reminderId };
+  if (!details.readLines) return body;
+  const { totalCost: _total, ...costs } = getLineItemBreakdown(details.readLines);
+  return {
+    ...body,
+    source: MaintenanceSource.Ocr,
+    invoiceNumber: details.invoiceNumber,
+    ...(details.readLines.length ? { ...costs, lineItems: details.readLines } : {}),
+  };
 }
 
 const sameTime = (a: string | null, b: string | null) =>
@@ -139,6 +169,7 @@ export const serviceShape: TableShape<ServiceEntry, ServiceRow> = {
   }),
   // Of what can be changed here; the rest is the server's to say.
   isSame: (a, b) =>
+    a.details.isDraft === b.details.isDraft &&
     a.category === b.category &&
     sameTime(a.date, b.date) &&
     a.odometer === b.odometer &&

@@ -20,7 +20,7 @@ import {
   reminderFromApi,
   reminderUpdate,
 } from '../db/reminderRow';
-import { serviceBody, type ServiceEntry, serviceFromApi } from '../db/serviceRow';
+import { newServiceBody, serviceBody, type ServiceEntry, serviceFromApi } from '../db/serviceRow';
 import type { PendingChange, ServerRecord, SyncColumns, SyncedTable } from '../db/syncedTable';
 
 export type SyncOutcome = 'done' | 'offline' | 'signed-out' | 'failed';
@@ -77,7 +77,7 @@ const reminderRoute: Route<ReminderEntry> = {
 const serviceRoute: Route<ServiceEntry> = {
   create: ({ vehicleId, entry }) => ({
     path: `/vehicles/${vehicleId}/maintenance-records`,
-    body: { ...serviceBody(entry), reminderId: entry.reminderId },
+    body: newServiceBody(entry),
   }),
   path: ({ id }) => `/maintenance-records/${id}`,
   updateBody: serviceBody,

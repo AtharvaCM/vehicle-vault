@@ -1,9 +1,12 @@
+import { MaintenanceCategory, MaintenanceLineItemKind, VehicleRole } from '@vehicle-vault/shared';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Alert } from 'react-native';
 
+import type { BillReading } from '../lib/billReading';
 import { LocalStore } from '../lib/db/localStore';
 import { SyncEngine } from '../lib/sync/syncEngine';
 import type { RootParams } from '../navigation/types';
@@ -15,6 +18,7 @@ import { ServiceScreen } from './ServiceScreen';
 import { ServicesScreen } from './ServicesScreen';
 
 let mockStore: LocalStore;
+const mockReadBill = jest.fn<Promise<BillReading | null>, unknown[]>();
 const mockClient = new QueryClient({
   defaultOptions: { queries: { gcTime: Infinity, retry: false } },
 });
@@ -29,9 +33,11 @@ jest.mock('../state/account', () => {
     useService: (id?: string) =>
       useLocal(['service', id], async () => (id ? mockStore.services.get(id) : null)),
     useFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
+    useCanReadBill: () => true,
     useReminder: (id?: string) =>
       useLocal(['reminder', id], async () => (id ? mockStore.getReminder(id) : null)),
     useSync: () => ({
+      readBill: mockReadBill,
       isSyncing: false,
       sync: jest.fn(),
       change: async (work: (store: LocalStore) => Promise<void>) => {
@@ -65,7 +71,7 @@ describe('service history', () => {
         </NavigationContainer>
       </QueryClientProvider>,
     );
-    await screen.findByText('Add a service');
+    await screen.findByText('Service history');
   };
 
   it('adds one, changes it, and deletes it', async () => {
@@ -99,13 +105,82 @@ describe('service history', () => {
     expect(await screen.findByText('No services yet.')).toBeTruthy();
   });
 
-  it('leaves a draft for the web to confirm', async () => {
+  it('confirms a draft', async () => {
     const server = new FakeServer();
+    server.addServiceElsewhere({ id: DRAFT_ID, status: 'draft', totalCost: 700 });
+    await open(server);
+    fireEvent.press(await screen.findByText('Draft, not confirmed yet'));
+    fireEvent.press(await screen.findByText('Check and confirm'));
+    fireEvent.changeText(await screen.findByTestId('workshop'), 'City Garage');
+    fireEvent.press(screen.getByText('Confirm'));
+    expect(await screen.findByText('City Garage')).toBeTruthy();
+    expect(screen.queryByText(/This is a draft/)).toBeNull();
+    expect(screen.getByText('Edit')).toBeTruthy();
+  });
+
+  it('leaves a draft alone for someone who may only view', async () => {
+    const server = new FakeServer();
+    server.vehicles.set(VEHICLE_ID, { revision: 1, role: VehicleRole.Viewer });
     server.addServiceElsewhere({ id: DRAFT_ID, status: 'draft' });
     await open(server);
     fireEvent.press(await screen.findByText('Draft, not confirmed yet'));
-    expect(await screen.findByText(/confirm it on the web/)).toBeTruthy();
-    expect(screen.queryByText('Edit')).toBeNull();
-    expect(screen.getByText('Delete')).toBeTruthy();
+    expect(await screen.findByText(/It is not confirmed yet/)).toBeTruthy();
+    expect(screen.queryByText('Check and confirm')).toBeNull();
+  });
+
+  describe('filled in from the bill', () => {
+    const line = { kind: MaintenanceLineItemKind.Fluid, name: 'Synthetic oil', lineTotal: 900 };
+    const reading: BillReading = {
+      fields: {
+        category: MaintenanceCategory.Coolant,
+        date: '2026-12-01T00:00:00.000Z',
+        odometer: '12400',
+        totalCost: '900',
+        workshop: 'City Garage',
+      },
+      bill: { invoiceNumber: 'CG/7', lines: [line] },
+    };
+    const pick = async () => {
+      jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({
+        canceled: false,
+        assets: [{ uri: 'file:///cache/big.jpg', width: 4000, height: 3000 }],
+      });
+      fireEvent.press(screen.getByText('Add a service'));
+      fireEvent.press(await screen.findByText('From gallery'));
+    };
+
+    it('keeps its lines, its number and the photo', async () => {
+      mockReadBill.mockResolvedValueOnce(reading);
+      await open();
+      await pick();
+      expect(await screen.findByText(/Filled in from the bill/)).toBeTruthy();
+      expect(screen.getByTestId('workshop').props.value).toBe('City Garage');
+      expect(screen.getByText('Synthetic oil')).toBeTruthy();
+      fireEvent.press(screen.getByText('Save'));
+      expect(await screen.findByText('CG/7')).toBeTruthy();
+      expect(screen.getByText('Synthetic oil')).toBeTruthy();
+      expect(await screen.findByText('Bill.jpg')).toBeTruthy();
+    });
+
+    it('leaves the lines out once they are not what was paid', async () => {
+      mockReadBill.mockResolvedValueOnce(reading);
+      await open();
+      await pick();
+      await screen.findByText('Synthetic oil');
+      fireEvent.changeText(screen.getByTestId('totalCost'), '1000');
+      expect(await screen.findByText(/come to ₹900, not the total/)).toBeTruthy();
+      fireEvent.press(screen.getByText('Save'));
+      expect(await screen.findByText('CG/7')).toBeTruthy();
+      expect(screen.queryByText('Synthetic oil')).toBeNull();
+    });
+
+    it('forgets the lines when the bill is left out', async () => {
+      mockReadBill.mockResolvedValueOnce(reading);
+      await open();
+      await pick();
+      await screen.findByText('Synthetic oil');
+      fireEvent.press(screen.getByText('Leave it out'));
+      expect(screen.queryByText('Synthetic oil')).toBeNull();
+    });
   });
 });

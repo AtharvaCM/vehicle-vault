@@ -20,11 +20,13 @@ import {
 } from '@vehicle-vault/shared';
 
 import { withoutBlankText } from '../lib/api/blankText';
+import { ApiError } from '../lib/api/errors';
 import { forgetGoogleAccount } from '../lib/auth/google';
 import { type Session, sessionStore } from '../lib/auth/session';
 import type { LocalFile, NewFile } from '../lib/db/files';
 import type { LocalStore } from '../lib/db/localStore';
 import { upcoming } from '../lib/due';
+import { type BillReading, billReadingFrom } from '../lib/billReading';
 import { type CatalogName, catalogNames, catalogTypes } from '../lib/catalog';
 import { dayAsUtc } from '../lib/format';
 import { type PaperReading, paperReadingFrom } from '../lib/paperReading';
@@ -161,6 +163,8 @@ type SyncState = {
     kind: VehicleDocumentKind,
     file: NewFile,
   ) => Promise<PaperReading | null>;
+  /** Reads a service off a photo or PDF of its bill. Null if there was none to be read. */
+  readBill: (file: NewFile) => Promise<BillReading | null>;
   /** Adds a vehicle on the server, which needs a signal, then here. Safe to repeat with the same id. */
   addVehicle: (id: string, vehicle: NewVehicle) => Promise<void>;
   /** Changes a vehicle's details on the server, which needs a signal, then here. */
@@ -248,6 +252,18 @@ function SyncProvider({
     [account],
   );
 
+  const readBill = useCallback(
+    async ({ uri, name, mimeType: type }: NewFile) => {
+      const answer = await account.client.call('/maintenance-records/scan', {
+        method: 'POST',
+        file: { uri, name, type },
+        fileField: 'file',
+      });
+      return billReadingFrom(withoutBlankText(answer), dayAsUtc(new Date()));
+    },
+    [account],
+  );
+
   const addVehicle = useCallback(
     async (id: string, vehicle: NewVehicle) => {
       const answer = await account.client.call('/vehicles', {
@@ -302,6 +318,7 @@ function SyncProvider({
       fetchFile,
       readPump,
       readPaper,
+      readBill,
       addVehicle,
       editVehicle,
     }),
@@ -314,6 +331,7 @@ function SyncProvider({
       fetchFile,
       readPump,
       readPaper,
+      readBill,
       addVehicle,
       editVehicle,
     ],
@@ -370,6 +388,23 @@ export function useCanReadPaper(vehicleId: string, kind: VehicleDocumentKind): b
   const { data } = useQuery({
     queryKey: [account.user.id, 'can-read-paper', kind],
     queryFn: () => account.client.call(`/vehicles/${vehicleId}/documents/scan/status?kind=${kind}`),
+  });
+  return (data as { available?: boolean } | undefined)?.available !== false;
+}
+
+/** Nor from a server that is too old to read bills. */
+export function useCanReadBill(): boolean {
+  const { account } = useSync();
+  const { data } = useQuery({
+    queryKey: [account.user.id, 'can-read-bill'],
+    queryFn: async () => {
+      try {
+        return await account.client.call('/maintenance-records/scan/status');
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { available: false };
+        throw error;
+      }
+    },
   });
   return (data as { available?: boolean } | undefined)?.available !== false;
 }
