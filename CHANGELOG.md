@@ -1,3 +1,10 @@
+# [1.132.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.131.0...v1.132.0) (2026-12-28)
+
+
+### Features
+
+* **mobile:** show a vehicle's papers over the whole screen ([edc29e7](https://github.com/AtharvaCM/vehicle-vault/commit/edc29e7ce97185579b9c07f8293e68980efc8e2d))
+
 # [1.131.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.130.0...v1.131.0) (2026-12-28)
 
 
