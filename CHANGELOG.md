@@ -1,3 +1,10 @@
+# [1.134.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.133.0...v1.134.0) (2026-12-28)
+
+
+### Features
+
+* **mobile:** delete an account or a vehicle, and reset a password, from the phone ([f9430a1](https://github.com/AtharvaCM/vehicle-vault/commit/f9430a1d3009db8c6a1bd5cc57fefb1a6210124d))
+
 # [1.133.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.132.0...v1.133.0) (2026-12-28)
 
 
