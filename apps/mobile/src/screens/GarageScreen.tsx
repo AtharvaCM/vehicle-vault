@@ -63,6 +63,7 @@ export function GarageScreen() {
           fuelType={vehicle.fuelType}
           detail={detailOf(vehicle)}
           onPress={() => navigation.navigate('Vehicle', { vehicleId: vehicle.id })}
+          onShowPapers={() => navigation.navigate('ShowPapers', { vehicleId: vehicle.id })}
         />
       ))}
 

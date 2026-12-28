@@ -92,6 +92,15 @@ export function VehicleScreen({
               {vehicleName(vehicle)}
             </Text>
             <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
+            {papers.length ? (
+              <Button
+                kind="secondary"
+                icon={<Icon name="paper" size={20} color={palette.fg} />}
+                onPress={() => navigation.navigate('ShowPapers', { vehicleId })}
+              >
+                Show papers
+              </Button>
+            ) : null}
             {canEdit(vehicle) ? (
               <ListRow
                 title="Odometer"

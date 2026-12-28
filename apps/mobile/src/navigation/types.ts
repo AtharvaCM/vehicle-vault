@@ -21,6 +21,8 @@ export type RootParams = {
   VehicleCosts: { vehicleId: string };
   Papers: { vehicleId: string };
   Paper: { paperId: string };
+  /** No vehicle asks which one. */
+  ShowPapers: { vehicleId?: string } | undefined;
   /** No paper adds a new one, with a file if one was shared to the app. */
   PaperForm: { vehicleId: string; paperId?: string; file?: NewFile };
   Reminders: { vehicleId: string };
