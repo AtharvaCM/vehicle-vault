@@ -31,6 +31,7 @@ import { ServiceFormScreen } from '../screens/ServiceFormScreen';
 import { ServiceScreen } from '../screens/ServiceScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
 import { SharedScreen } from '../screens/SharedScreen';
+import { ShowPapersScreen } from '../screens/ShowPapersScreen';
 import { SignInScreen } from '../screens/SignInScreen';
 import { UpcomingScreen } from '../screens/UpcomingScreen';
 import { VehicleScreen } from '../screens/VehicleScreen';
@@ -50,6 +51,7 @@ const linking: LinkingOptions<RootParams> = {
       Fuel: 'fuel/new',
       Paper: 'paper/:paperId',
       Reminder: 'reminder/:reminderId',
+      ShowPapers: 'show-papers',
       Shared: 'shared',
     },
   },
@@ -122,6 +124,12 @@ export function Navigation() {
             />
             <Stack.Screen name="Papers" component={PapersScreen} options={{ title: '' }} />
             <Stack.Screen name="Paper" component={PaperScreen} options={{ title: '' }} />
+            <Stack.Screen
+              name="ShowPapers"
+              component={ShowPapersScreen}
+              // The papers are the only thing on screen while someone looks at them.
+              options={{ headerShown: false, animation: 'fade_from_bottom' }}
+            />
             <Stack.Screen name="PaperForm" component={PaperFormScreen} options={{ title: '' }} />
             <Stack.Screen name="Reminders" component={RemindersScreen} options={{ title: '' }} />
             <Stack.Screen name="Reminder" component={ReminderScreen} options={{ title: '' }} />

@@ -1,0 +1,25 @@
+# A traffic stop with no signal: the papers in one tap from the garage, and from
+# the link the app icon's shortcut opens. The shortcut itself lives in the
+# launcher; it is checked by hand.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- setAirplaneMode: enabled
+- tapOn: 'Show papers for Hyundai Creta.*'
+- assertVisible: 'Insurance policy'
+- assertVisible: 'VALID'
+- assertVisible: '2314/5678/9012'
+- assertVisible: 'Open policy.pdf'
+- takeScreenshot: show-papers
+- tapOn: 'Close'
+- assertVisible: 'Garage'
+- openLink: 'vehiclevault://show-papers'
+- assertVisible: 'Which vehicle.'
+- tapOn: 'Hyundai Creta.*'
+- assertVisible: '2314/5678/9012'
+- tapOn: 'Close'
+- assertVisible: 'Garage'
+- setAirplaneMode: disabled

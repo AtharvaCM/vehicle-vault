@@ -1,6 +1,6 @@
 # Mobile
 
-Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service history, reminders, papers and costs, usable with no signal, and a home screen widget for logging a fill-up. Android only: there is no iOS project.
+Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service history, reminders, papers and costs, usable with no signal, a full-screen view of the papers, and a home screen widget for logging a fill-up. Android only: there is no iOS project.
 
 ## Language
 
@@ -8,6 +8,7 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 - **Service**: a service record (`MaintenanceRecord`): one visit to a workshop, or one job done at home. All of a vehicle's are its **service history**. The lines of its bill and its invoice number are shown here but changed only on the web: they are sent once, with a new service that was filled in from its bill, and never with an edit. A **draft** is one read from a bill on the web; saving it here confirms it. Its **files** are photos and PDFs of the bill.
 - **Paper**: a vehicle document: insurance, PUC, road tax, RC or warranty. Its **files** are photos and PDFs.
 - **Current paper**: the one of its kind that counts now, by the API's rule (latest start, then latest end). The rest are **earlier**.
+- **Show papers**: a vehicle's current papers over the whole screen, to hold out to whoever asks for them, as on the web. Read only.
 - **Upcoming**: every open reminder and every current paper that ends, across the garage. A reminder that follows a paper is shown once, as the paper.
 - **Alert**: a notification this phone schedules for itself. Not the API's notifications, which are the web app's bell and email.
 - **Unsent**: saved on the phone (`dirty`), not confirmed by the server.
@@ -28,6 +29,7 @@ Android app (Expo SDK 54, React Native 0.81). Vehicles, fuel logs, service histo
 - **One account per process** (`state/currentAccount.ts`), shared by the screens and the background sync. A second client would spend the same refresh token, which ends the session.
 - **Only the server ends a session.** A refresh that cannot get through leaves the user signed in.
 - **The widget draws from a snapshot** in `expo-sqlite/kv-store`, not from the account's database. A tap opens `vehiclevault://fuel/new?vehicleId=…`.
+- **Show papers** (`ShowPapersScreen`) reads only what is on the phone and keeps the screen lit. It is one tap from each garage card and from the vehicle, and on a long press of the app's icon: `plugins/withPapersShortcut.js` makes a shortcut that opens `vehiclevault://show-papers`, which asks for the vehicle if there is more than one.
 - **Due dates are judged on the phone** (`src/lib/due.ts`) by the API's rules in `reminder-status.ts` and `due-items.ts`. Change them together.
 - **Only the server makes the next of a repeating reminder**, so it appears after the sync that sends the completion, never twice.
 - **Only the server makes a reminder of a service's next due date**, so that too appears after the sync that sends the service.
