@@ -35,6 +35,7 @@ jest.mock('../state/account', () => {
     useFiles: (id: string) => useLocal(['files', id], () => mockStore.files.list(id)),
     usePaper: (id?: string) =>
       useLocal(['paper', id], async () => (id ? mockStore.papers.get(id) : null)),
+    useCanReadBill: () => false,
     useSync: () => ({
       isSyncing: false,
       sync: jest.fn(),

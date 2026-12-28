@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '../components/Button';
@@ -11,11 +11,13 @@ import { NumberPlate } from '../components/NumberPlate';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { canEdit } from '../lib/access';
+import { billAdvice, itemOf, linesOff, type ServiceBill } from '../lib/billReading';
 import type { NewFile } from '../lib/db/files';
 import type { LocalVehicle } from '../lib/db/localStore';
 import type { LocalReminder } from '../lib/db/reminderRow';
 import type { LocalService } from '../lib/db/serviceRow';
-import { dayAsUtc, kilometres, vehicleName } from '../lib/format';
+import { dayAsUtc, kilometres, money, vehicleName } from '../lib/format';
+import { parseNumber } from '../lib/fuelForm';
 import { newId } from '../lib/id';
 import {
   emptyService,
@@ -24,10 +26,13 @@ import {
   serviceFormFrom,
   type ServiceFormValues,
 } from '../lib/serviceForm';
-import { serviceAskedFor, serviceOptions } from '../lib/services';
+import { itemWords, serviceAskedFor, serviceOptions } from '../lib/services';
+import { withReading } from '../lib/withReading';
 import type { RootParams } from '../navigation/types';
-import { useReminder, useService, useVehicle } from '../state/account';
+import { useCanReadBill, useReminder, useService, useSync, useVehicle } from '../state/account';
 import { addSharedFile } from './addSharedFile';
+import { FormFile } from './FormFile';
+import { Fact } from './ServiceScreen';
 import { useSave } from './useSave';
 
 type Props = NativeStackScreenProps<RootParams, 'ServiceForm'>;
@@ -37,7 +42,11 @@ export function ServiceFormScreen({ route, navigation }: Props) {
   const { data: vehicle } = useVehicle(vehicleId);
   const { data: service } = useService(serviceId);
   const { data: reminder } = useReminder(reminderId);
-  const title = serviceId ? 'Edit service' : 'Add a service';
+  const title = service?.details.isDraft
+    ? 'Confirm service'
+    : serviceId
+      ? 'Edit service'
+      : 'Add a service';
   useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
 
   if (vehicle === undefined || service === undefined || reminder === undefined) return null;
@@ -86,6 +95,12 @@ function ServiceForm({
   );
   const [errors, setErrors] = useState<ServiceFormErrors>({});
   const [showAll, setShowAll] = useState(false);
+  const [added, setAdded] = useState<NewFile | null>(file ?? null);
+  const [bill, setBill] = useState<ServiceBill | null>(null);
+  const beforeReading = useRef(values);
+  const { readBill } = useSync();
+  const canRead = useCanReadBill();
+  const isDraft = service?.details.isDraft ?? false;
 
   const set = <Name extends keyof ServiceFormValues>(
     name: Name,
@@ -102,7 +117,7 @@ function ServiceForm({
   });
 
   const submit = () => {
-    const read = readServiceForm(values, service);
+    const read = readServiceForm(values, service, bill);
     if ('errors' in read) return setErrors(read.errors);
     if (service) {
       return void save(
@@ -112,11 +127,11 @@ function ServiceForm({
     }
     const id = newId();
     const reminderId = reminder?.completedAt === null ? reminder.id : null;
-    // On to the service itself, which is where the photo of its bill is added.
+    // On to the service itself, which is where more photos of its bill are added.
     return void save(
       async (store) => {
         await store.services.add(id, vehicle.id, { ...read.entry, reminderId });
-        await addSharedFile(store, id, file);
+        await addSharedFile(store, id, added);
       },
       () => navigation.replace('Service', { serviceId: id }),
     );
@@ -126,7 +141,7 @@ function ServiceForm({
     <Screen
       footer={
         <Button onPress={submit} busy={isSaving}>
-          Save
+          {isDraft ? 'Confirm' : 'Save'}
         </Button>
       }
     >
@@ -137,10 +152,43 @@ function ServiceForm({
         <NumberPlate registration={vehicle.registrationNumber} fuelType={vehicle.fuelType} />
       </View>
 
-      {file ? <Notice tone="info">{`${file.name} is added with this service.`}</Notice> : null}
       {reminder?.completedAt === null ? (
         <Notice tone="info">{`Saving this marks “${reminder.title}” as done.`}</Notice>
       ) : null}
+
+      {isDraft ? (
+        <Notice tone="info">
+          Read from a bill. Check it before you confirm: it counts as done from then on.
+        </Notice>
+      ) : null}
+      {service ? null : (
+        <FormFile
+          record="service"
+          invitation="Fill in from the bill"
+          photoName="Bill.jpg"
+          canRead={canRead}
+          file={added}
+          onFile={(next) => {
+            setAdded(next);
+            if (!next) setBill(null);
+          }}
+          onStart={() => {
+            beforeReading.current = values;
+          }}
+          read={async (picked) => {
+            const reading = await readBill(picked);
+            if (!reading) return null;
+            const { category, ...rest } = reading.fields;
+            // A service done for a reminder is of the kind the reminder asked for.
+            const fields = category && !reminder ? { ...rest, category } : rest;
+            setValues((current) => withReading(current, beforeReading.current, fields));
+            setBill(reading.bill);
+            setErrors({});
+            return billAdvice(reading.fields);
+          }}
+        />
+      )}
+      {bill?.lines.length ? <BillLines bill={bill} totalCost={values.totalCost} /> : null}
 
       <Choice
         label="What was done"
@@ -188,6 +236,30 @@ function ServiceForm({
       />
       <Field label="Notes" multiline {...field('notes')} />
     </Screen>
+  );
+}
+
+/** What else was read, to be checked with the rest. */
+function BillLines({ bill, totalCost }: { bill: ServiceBill; totalCost: string }) {
+  const off = linesOff(bill.lines, parseNumber(totalCost));
+  if (off !== null) {
+    return (
+      <Notice tone="soon">
+        {`The lines read off the bill come to ${money(off)}, not the total, so they are left out. The bill itself is kept.`}
+      </Notice>
+    );
+  }
+  return (
+    <View>
+      <Text variant="label">On the bill</Text>
+      {bill.lines.map(itemOf).map((item, index) => (
+        <Fact
+          key={index}
+          label={itemWords(item)}
+          value={item.total === null ? '' : money(item.total)}
+        />
+      ))}
+    </View>
   );
 }
 

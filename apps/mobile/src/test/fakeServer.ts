@@ -267,6 +267,13 @@ const serviceRow = (input: Input) => ({
   createdAt: AT,
   updatedAt: AT,
   ...input,
+  lineItems: ((input.lineItems ?? []) as object[]).map((line, position) => ({
+    id: `${input.id}-${position}`,
+    maintenanceRecordId: input.id,
+    createdAt: AT,
+    updatedAt: AT,
+    ...line,
+  })),
 });
 
 /** A document as the API answers with it, from the input it takes. */

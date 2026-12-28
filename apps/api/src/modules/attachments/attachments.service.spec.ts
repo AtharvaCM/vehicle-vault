@@ -251,6 +251,23 @@ describe('AttachmentsService', () => {
     vi.useRealTimers();
   });
 
+  it('reads a bill that belongs to no record, and keeps nothing of it', async () => {
+    const file = {
+      buffer: Buffer.from('%PDF-1.7'),
+      mimetype: 'application/pdf',
+      originalname: 'bill.pdf',
+      size: 8,
+    };
+
+    await expect(service.scanBill(file)).resolves.toBe(extractionEnvelope);
+
+    expect(extractionService.extract).toHaveBeenCalledWith('maintenance_invoice', [
+      { buffer: file.buffer, mimeType: 'application/pdf', name: 'bill.pdf' },
+    ]);
+    expect(prisma.attachment.create).not.toHaveBeenCalled();
+    expect(prisma.attachmentExtraction.upsert).not.toHaveBeenCalled();
+  });
+
   it('uploads attachment metadata and stores the file in cloud storage', async () => {
     const result = await service.uploadAttachments('user-1', 'record-1', [
       {

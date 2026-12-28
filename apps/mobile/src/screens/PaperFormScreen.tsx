@@ -26,11 +26,12 @@ import {
   readPaperForm,
   WARRANTY_TYPES,
 } from '../lib/paperForm';
+import { readingAdvice } from '../lib/paperReading';
 import { PAPER_WORDS } from '../lib/papers';
 import { withReading } from '../lib/withReading';
 import type { RootParams } from '../navigation/types';
-import { usePaper, useVehicle } from '../state/account';
-import { PaperFile } from './PaperFile';
+import { useCanReadPaper, usePaper, useSync, useVehicle } from '../state/account';
+import { FormFile } from './FormFile';
 import { PaperNotice } from './PaperNotice';
 import { addSharedFile } from './addSharedFile';
 import { useSave } from './useSave';
@@ -105,6 +106,8 @@ function PaperForm({
   const [errors, setErrors] = useState<PaperFormErrors>({});
   const [added, setAdded] = useState<NewFile | null>(file ?? null);
   const beforeReading = useRef(values);
+  const { readPaper } = useSync();
+  const canRead = useCanReadPaper(vehicle.id, kind);
   const words = PAPER_WORDS[kind];
 
   const set = (field: keyof PaperFormValues) => (value: string | null) => {
@@ -177,17 +180,22 @@ function PaperForm({
       {paper?.error ? <PaperNotice paper={paper} onDone={() => navigation.goBack()} /> : null}
 
       {paper ? null : (
-        <PaperFile
-          kind={kind}
-          vehicleId={vehicle.id}
+        <FormFile
+          record="paper"
+          invitation="Fill in from the paper itself"
+          photoName={`${words.title}.jpg`}
+          canRead={canRead}
           file={added}
           onFile={setAdded}
           onStart={() => {
             beforeReading.current = values;
           }}
-          onRead={(reading) => {
+          read={async (picked) => {
+            const reading = await readPaper(vehicle.id, kind, picked);
+            if (!reading) return null;
             setValues((current) => withReading(current, beforeReading.current, reading));
             setErrors({});
+            return readingAdvice(reading);
           }}
         />
       )}

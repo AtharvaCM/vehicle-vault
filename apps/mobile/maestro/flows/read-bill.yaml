@@ -1,0 +1,32 @@
+# A photo from the gallery fills a new service in, lines and all, and is kept with it.
+# The reading is fake-gemini.mjs's; what is real is the picker, the upload and the save.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Hyundai Creta.*'
+- tapOn: 'Service history.*'
+- tapOn: 'Add a service'
+- tapOn: 'From gallery'
+- tapOn: '(Photo|Media item) taken on.*'
+- extendedWaitUntil:
+    visible: 'Filled in from the bill.*'
+    timeout: 60000
+- assertVisible: 'Fitting'
+- takeScreenshot: read-bill
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'SM/118'
+    timeout: 20000
+- scrollUntilVisible:
+    element: 'Bill.jpg'
+- back
+# The server took it, lines too: what is shown now is its answer.
+- extendedWaitUntil:
+    notVisible: '.*not sent yet.*'
+    timeout: 60000
+- tapOn: 'Brake pads.*20 May 2026.*9,300 km.*1,450.*'
+- assertVisible: 'SM/118'
+- assertVisible: 'Fitting'

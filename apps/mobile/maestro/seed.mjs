@@ -80,6 +80,19 @@ await post(
   accessToken,
 );
 
+await post(
+  `/vehicles/${creta.id}/maintenance-records`,
+  {
+    category: 'wheel_alignment',
+    serviceDate: '2026-05-02T00:00:00.000Z',
+    odometer: 9_100,
+    totalCost: 900,
+    status: 'draft',
+    source: 'ocr',
+  },
+  accessToken,
+);
+
 const policy = await post(
   `/vehicles/${creta.id}/documents`,
   {

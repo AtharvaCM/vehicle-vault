@@ -1,7 +1,8 @@
 import { MaintenanceCategory } from '@vehicle-vault/shared';
 import { z } from 'zod';
 
-import { NO_DETAILS, type ServiceEntry } from './db/serviceRow';
+import { detailsFrom, type ServiceBill } from './billReading';
+import { NO_DETAILS, type ServiceDetails, type ServiceEntry } from './db/serviceRow';
 import { parseNumber } from './fuelForm';
 
 export type ServiceFormValues = {
@@ -68,9 +69,18 @@ const schema = z.object({
   nextDueOdometer: reading('Enter the next reading in kilometres').nullable(),
 });
 
+/** Saving a draft confirms it. */
+function detailsAfter({ details }: ServiceEntry, totalCost: number): ServiceDetails {
+  if (details.isDraft) return { ...details, isDraft: false, isConfirming: true };
+  const { readLines: lines, invoiceNumber } = details;
+  return lines ? detailsFrom({ invoiceNumber, lines }, totalCost) : details;
+}
+
 export function readServiceForm(
   values: ServiceFormValues,
   before?: ServiceEntry,
+  /** What a new one was filled in from. */
+  bill?: ServiceBill | null,
 ): { entry: ServiceEntry } | { errors: ServiceFormErrors } {
   const result = schema.safeParse({
     ...values,
@@ -91,7 +101,11 @@ export function readServiceForm(
       category: values.category,
       date: values.date,
       nextDueDate: values.nextDueDate,
-      details: before?.details ?? NO_DETAILS,
+      details: before
+        ? detailsAfter(before, result.data.totalCost)
+        : bill
+          ? detailsFrom(bill, result.data.totalCost)
+          : NO_DETAILS,
       reminderId: before?.reminderId ?? null,
     },
   };

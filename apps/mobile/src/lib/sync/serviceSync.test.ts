@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
-import { MaintenanceCategory } from '@vehicle-vault/shared';
+import { MaintenanceCategory, MaintenanceLineItemKind } from '@vehicle-vault/shared';
 
 import { FakeServer, VEHICLE_ID } from '../../test/fakeServer';
 import { MemoryFiles } from '../../test/memoryFiles';
 import { openNodeDatabase } from '../../test/nodeDatabase';
 import { ApiError } from '../api/errors';
 import { LocalStore } from '../db/localStore';
+import { detailsFrom } from '../billReading';
 import { NO_DETAILS, type ServiceEntry } from '../db/serviceRow';
 import { SyncEngine } from './syncEngine';
 
@@ -104,6 +105,60 @@ describe('SyncEngine, for services', () => {
       expect(body).not.toHaveProperty(name);
     }
     expect((await store.services.get(id))?.details.items).toHaveLength(1);
+  });
+
+  it('sends the lines of a bill read here with the service, and not again with an edit', async () => {
+    const lines = [{ kind: MaintenanceLineItemKind.Fluid, name: 'Oil', lineTotal: 2500.5 }];
+    const details = detailsFrom({ invoiceNumber: 'CG/7', lines }, 2500.5);
+    const call = jest.spyOn(server, 'call');
+    const id = await add({ details });
+    expect((await store.services.get(id))?.details.items).toMatchObject([{ name: 'Oil' }]);
+    await engine.sync();
+    expect(call.mock.calls[0]![1]!.body).toMatchObject({
+      source: 'ocr',
+      invoiceNumber: 'CG/7',
+      fluidsCost: 2500.5,
+      lineItems: lines,
+    });
+
+    call.mockClear();
+    await store.services.edit(id, { ...oil, details, totalCost: 2600 });
+    await engine.sync();
+    for (const name of ['lineItems', 'invoiceNumber', 'source', 'fluidsCost', 'status']) {
+      expect(call.mock.calls[0]![1]!.body).not.toHaveProperty(name);
+    }
+  });
+
+  describe('confirming a draft', () => {
+    const confirm = async (id: string) => {
+      const draft = (await store.services.get(id))!;
+      const details = { ...draft.details, isDraft: false, isConfirming: true };
+      await store.services.edit(id, { ...draft, details });
+    };
+    let id: string;
+    beforeEach(async () => {
+      id = randomUUID();
+      server.addServiceElsewhere({ id, status: 'draft' });
+      await engine.sync();
+    });
+
+    it('confirms it there, even with nothing else changed', async () => {
+      await confirm(id);
+      expect(await store.services.get(id)).toMatchObject({ isUnsent: true });
+      await engine.sync();
+      expect(server.live('service_record')).toMatchObject([{ status: 'confirmed' }]);
+      expect((await store.services.get(id))!.details).toEqual(NO_DETAILS);
+      expect(await store.counts()).toEqual(NONE);
+    });
+
+    it('is a conflict if the draft was changed there meanwhile, and can be undone', async () => {
+      await confirm(id);
+      server.editElsewhere(id, { notes: 'Read again' });
+      await engine.sync();
+      expect(await store.services.get(id)).toMatchObject({ serverCopy: { notes: 'Read again' } });
+      await store.services.undo(id);
+      expect((await store.services.get(id))!.details.isDraft).toBe(true);
+    });
   });
 
   it('clears there what was cleared here', async () => {

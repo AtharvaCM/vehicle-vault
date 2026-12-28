@@ -86,7 +86,9 @@ function ServiceView({
       />
       {isDraft ? (
         <Notice tone="soon">
-          This is a draft read from a bill. Check it and confirm it on the web.
+          {mayEdit
+            ? 'This is a draft read from a bill. Check it against the bill, then confirm it.'
+            : 'This is a draft read from a bill. It is not confirmed yet.'}
         </Notice>
       ) : null}
 
@@ -122,14 +124,14 @@ function ServiceView({
         invitation="No photo of the bill yet. Add one to keep it with the service."
       />
 
-      {mayEdit && !isDraft ? (
+      {mayEdit ? (
         <Button
-          kind="secondary"
+          kind={isDraft ? 'primary' : 'secondary'}
           onPress={() =>
             navigation.navigate('ServiceForm', { vehicleId: vehicle.id, serviceId: id })
           }
         >
-          Edit
+          {isDraft ? 'Check and confirm' : 'Edit'}
         </Button>
       ) : null}
       {/* One that was never sent can always be thrown away. */}
@@ -142,7 +144,7 @@ function ServiceView({
   );
 }
 
-function Fact({ label, value }: { label: string; value: string | null }) {
+export function Fact({ label, value }: { label: string; value: string | null }) {
   if (value === null) return null;
   return (
     <View style={styles.fact}>

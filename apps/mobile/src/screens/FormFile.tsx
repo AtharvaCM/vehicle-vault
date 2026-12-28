@@ -1,4 +1,3 @@
-import type { VehicleDocumentKind } from '@vehicle-vault/shared';
 import { useState } from 'react';
 import { Image, Keyboard, StyleSheet, View } from 'react-native';
 
@@ -8,56 +7,56 @@ import { Text } from '../components/Text';
 import { radius, usePalette } from '../components/theme';
 import { OfflineError } from '../lib/api/errors';
 import type { NewFile } from '../lib/db/files';
-import { type PaperReading, readingAdvice } from '../lib/paperReading';
-import { PAPER_WORDS } from '../lib/papers';
 import { choosePdf, choosePhoto, PickError, takePhoto } from '../lib/pickFiles';
 import { reportError } from '../lib/sentry';
-import { useCanReadPaper, useSync } from '../state/account';
 import { failedReading, type Outcome } from './readOutcome';
 
 /**
- * The photo or PDF that goes with a new paper, and the reading of it into the form.
+ * The photo or PDF that goes with a new record, and the reading of it into the form.
  * One picked here is picked to be read; one another app shared waits for a tap,
- * because reading sends it to the server before the paper is saved.
+ * because reading sends it to the server before the record is saved.
  */
-export function PaperFile({
-  kind,
-  vehicleId,
+export function FormFile({
+  record,
+  invitation,
+  photoName,
+  canRead,
   file,
   onFile,
   onStart,
-  onRead,
+  read,
 }: {
-  kind: VehicleDocumentKind;
-  vehicleId: string;
+  record: 'paper' | 'service';
+  invitation: string;
+  /** What a photo is called once it is added. */
+  photoName: string;
+  canRead: boolean;
   file: NewFile | null;
   onFile: (file: NewFile | null) => void;
   onStart: () => void;
-  onRead: (reading: PaperReading) => void;
+  /** Fills the form in and says what to check, or null if nothing could be read. */
+  read: (file: NewFile) => Promise<string | null>;
 }) {
   const palette = usePalette();
-  const { readPaper } = useSync();
-  const canRead = useCanReadPaper(vehicleId, kind);
   const [isBusy, setIsBusy] = useState(false);
   const [isReading, setIsReading] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
-  const read = async (paper: NewFile) => {
+  const fillIn = async (picked: NewFile) => {
     onStart();
     setOutcome(null);
     setIsReading(true);
-    const reading = await readPaper(vehicleId, kind, paper);
-    if (!reading) {
+    const advice = await read(picked);
+    if (!advice) {
       setOutcome({
         tone: 'soon',
-        words: 'No details could be read. Type them in; the file is still added with the paper.',
+        words: `No details could be read. Type them in; the file is still added with the ${record}.`,
       });
       return;
     }
     // Android brings it back after the camera, over the details to be checked.
     Keyboard.dismiss();
-    onRead(reading);
-    setOutcome({ tone: 'info', words: readingAdvice(reading) });
+    setOutcome({ tone: 'info', words: advice });
   };
 
   const run = async (work: () => Promise<void>) => {
@@ -66,7 +65,7 @@ export function PaperFile({
       await work();
     } catch (error) {
       if (!(error instanceof PickError || error instanceof OfflineError)) {
-        reportError('read-paper', error);
+        reportError(`read-${record}`, error);
       }
       setOutcome(failedReading(error, 'file', 'details'));
     } finally {
@@ -80,10 +79,9 @@ export function PaperFile({
       const [picked] = await choose();
       if (!picked) return;
       onFile(picked);
-      await read(picked);
+      await fillIn(picked);
     });
 
-  const photoName = `${PAPER_WORDS[kind].title}.jpg`;
   const isRead = outcome?.tone === 'info';
   return (
     <View style={styles.section}>
@@ -98,7 +96,7 @@ export function PaperFile({
             />
           ) : null}
           <Text variant="small" tone="fg2">
-            {`${file.name} is added with this paper.`}
+            {`${file.name} is added with this ${record}.`}
           </Text>
           <View style={styles.actions}>
             {canRead && !isRead && (!outcome || outcome.canRetry) ? (
@@ -106,7 +104,7 @@ export function PaperFile({
                 kind="secondary"
                 style={styles.action}
                 busy={isBusy}
-                onPress={() => void run(() => read(file))}
+                onPress={() => void run(() => fillIn(file))}
               >
                 {outcome ? 'Try again' : 'Fill in from this file'}
               </Button>
@@ -126,7 +124,7 @@ export function PaperFile({
         </>
       ) : canRead ? (
         <>
-          <Text variant="label">Fill in from the paper itself</Text>
+          <Text variant="label">{invitation}</Text>
           <View style={styles.actions}>
             <Button
               kind="secondary"
