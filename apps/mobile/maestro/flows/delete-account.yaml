@@ -1,0 +1,80 @@
+# Meera, whom nothing else needs, asks for a reset link, deletes their car, then their account.
+appId: app.vehiclevault.mobile
+---
+- setAirplaneMode: disabled
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'Sign in'
+    timeout: 60000
+- tapOn:
+    id: 'email'
+- inputText: 'meera@example.test'
+- hideKeyboard
+- tapOn: 'Forgot your password\?'
+- tapOn: 'Email me a link'
+- extendedWaitUntil:
+    visible: 'If meera@example.test has an account.*'
+    timeout: 30000
+- takeScreenshot: reset-password
+- tapOn: 'Back to sign in'
+- tapOn:
+    id: 'password'
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn: 'Sign in'
+- extendedWaitUntil:
+    visible: 'Tata Nexon.*'
+    timeout: 60000
+- tapOn: 'Tata Nexon.*'
+- tapOn: 'Edit'
+- scrollUntilVisible:
+    element: 'Delete this vehicle'
+- takeScreenshot: delete-vehicle
+- tapOn: 'Delete this vehicle'
+- tapOn:
+    id: 'android:id/button1'
+- extendedWaitUntil:
+    visible: 'Add a vehicle'
+    timeout: 30000
+- assertNotVisible: 'Tata Nexon.*'
+- tapOn: 'Account.*'
+- takeScreenshot: account
+- tapOn: 'Delete account'
+- extendedWaitUntil:
+    visible: 'This removes 0 vehicles.*'
+    timeout: 30000
+- tapOn:
+    id: 'delete-password'
+- inputText: 'not-the-password'
+- hideKeyboard
+- tapOn: 'Delete my account'
+- tapOn:
+    id: 'android:id/button1'
+- extendedWaitUntil:
+    visible: 'Not deleted. Your password is not right.*'
+    timeout: 30000
+- takeScreenshot: delete-account
+- tapOn:
+    id: 'delete-password'
+- eraseText
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn: 'Delete my account'
+- tapOn:
+    id: 'android:id/button1'
+- extendedWaitUntil:
+    visible: 'Your account and everything in it are deleted.*'
+    timeout: 30000
+# Gone from the server too: the same details no longer sign in.
+- tapOn:
+    id: 'email'
+- inputText: 'meera@example.test'
+- tapOn:
+    id: 'password'
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn: 'Sign in'
+- extendedWaitUntil:
+    visible: 'Invalid.*'
+    timeout: 30000

@@ -51,6 +51,8 @@ type AccountState = {
   endedMessage: string | null;
   signIn: (session: Session) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Deletes the account on the server, which needs a signal, then all of it here. */
+  deleteAccount: (password?: string) => Promise<void>;
 };
 
 const AccountContext = createContext<AccountState | null>(null);
@@ -121,6 +123,20 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         await closeAccount();
         await Promise.all([ended, forgetGoogleAccount()]);
       },
+      deleteAccount: async (password) => {
+        const { account } = state;
+        if (!account) return;
+        await account.client.call('/auth/me', {
+          method: 'DELETE',
+          body: password === undefined ? {} : { password },
+        });
+        // Stops the client at once, so that a sync on its way stores nothing after the wipe.
+        const ended = account.client.signOut();
+        await account.store.wipe();
+        showSignedOut('Your account and everything in it are deleted.');
+        await closeAccount();
+        await Promise.all([ended, forgetGoogleAccount()]);
+      },
     }),
     [state, show, showSignedOut],
   );
@@ -169,6 +185,8 @@ type SyncState = {
   addVehicle: (id: string, vehicle: NewVehicle) => Promise<void>;
   /** Changes a vehicle's details on the server, which needs a signal, then here. */
   editVehicle: (id: string, changes: VehicleChanges) => Promise<void>;
+  /** Deletes a vehicle and all that is kept of it, on the server, which needs a signal, then here. */
+  deleteVehicle: (id: string) => Promise<void>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -293,6 +311,21 @@ function SyncProvider({
     [account, refresh, sync],
   );
 
+  const deleteVehicle = useCallback(
+    async (id: string) => {
+      try {
+        await account.client.call(`/vehicles/${id}`, { method: 'DELETE' });
+      } catch (error) {
+        // Gone already: an earlier try whose answer was lost, or another device.
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }
+      await account.store.forgetVehicle(id);
+      await refresh();
+      void sync();
+    },
+    [account, refresh, sync],
+  );
+
   useEffect(() => {
     // NetInfo answers at once with the state now, which covers the first sync.
     const stopNet = NetInfo.addEventListener(({ isConnected }) => {
@@ -321,6 +354,7 @@ function SyncProvider({
       readBill,
       addVehicle,
       editVehicle,
+      deleteVehicle,
     }),
     [
       account,
@@ -334,6 +368,7 @@ function SyncProvider({
       readBill,
       addVehicle,
       editVehicle,
+      deleteVehicle,
     ],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

@@ -1,6 +1,6 @@
 // One account with two vehicles, one of which has been filled up before, and has a
 // policy with its PDF, a reminder that repeats and a service. The other has a reminder,
-// and is shared with Priya, who can view it.
+// and is shared with Priya, who can view it. Meera has a car of their own, to be deleted.
 const { API_URL, SEED_EMAIL: email, SEED_PASSWORD: password } = process.env;
 
 async function post(path, body, token) {
@@ -116,6 +116,25 @@ const { acceptUrl } = await post(
   accessToken,
 );
 await post('/vehicle-invites/accept', { token: acceptUrl.split('/').at(-1) }, priyaToken);
+
+const { accessToken: meeraToken } = await post('/auth/register', {
+  name: 'Meera',
+  email: 'meera@example.test',
+  password,
+});
+await post(
+  '/vehicles',
+  {
+    registrationNumber: 'KA05MN4321',
+    make: 'Tata',
+    model: 'Nexon',
+    year: 2023,
+    vehicleType: 'suv',
+    fuelType: 'petrol',
+    odometer: 8_000,
+  },
+  meeraToken,
+);
 
 const form = new FormData();
 form.append('files', new Blob([onePagePdf()], { type: 'application/pdf' }), 'policy.pdf');

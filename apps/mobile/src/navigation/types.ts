@@ -15,6 +15,7 @@ export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Vehicle: { vehicleId: string };
   AddVehicle: undefined;
+  DeleteAccount: undefined;
   EditVehicle: { vehicleId: string };
   Sharing: { vehicleId: string };
   History: { vehicleId: string };

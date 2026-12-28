@@ -1,6 +1,7 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { VehicleRole } from '@vehicle-vault/shared';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
 
 import { Button } from '../components/Button';
 import { Notice } from '../components/Notice';
@@ -9,6 +10,7 @@ import { Text } from '../components/Text';
 import { canEdit } from '../lib/access';
 import { messageOf } from '../lib/api/errors';
 import type { LocalVehicle } from '../lib/db/localStore';
+import { vehicleName } from '../lib/format';
 import { readVehicleForm, vehicleChanges, vehicleValues } from '../lib/vehicleForm';
 import type { RootParams } from '../navigation/types';
 import { useSync, useVehicle } from '../state/account';
@@ -28,11 +30,25 @@ export function EditVehicleScreen({
       </Screen>
     );
   }
-  return <EditForm vehicle={vehicle} onDone={() => navigation.goBack()} />;
+  return (
+    <EditForm
+      vehicle={vehicle}
+      onDone={() => navigation.goBack()}
+      onDeleted={() => navigation.popToTop()}
+    />
+  );
 }
 
-function EditForm({ vehicle, onDone }: { vehicle: LocalVehicle; onDone: () => void }) {
-  const { editVehicle } = useSync();
+function EditForm({
+  vehicle,
+  onDone,
+  onDeleted,
+}: {
+  vehicle: LocalVehicle;
+  onDone: () => void;
+  onDeleted: () => void;
+}) {
+  const { editVehicle, deleteVehicle } = useSync();
   // As it was when the form opened: what differs from that is what the user changed.
   const [before] = useState(vehicle);
   const form = useVehicleForm(vehicleValues(before));
@@ -50,16 +66,38 @@ function EditForm({ vehicle, onDone }: { vehicle: LocalVehicle; onDone: () => vo
       await editVehicle(vehicle.id, changes);
       onDone();
     } catch (error) {
-      setFailure(messageOf(error));
+      setFailure(`Not saved. ${messageOf(error)}`);
       setIsSaving(false);
     }
   };
+
+  const remove = async () => {
+    setIsSaving(true);
+    setFailure(null);
+    try {
+      await deleteVehicle(vehicle.id);
+      onDeleted();
+    } catch (error) {
+      setFailure(`Not deleted. ${messageOf(error)}`);
+      setIsSaving(false);
+    }
+  };
+
+  const askToRemove = () =>
+    Alert.alert(
+      `Delete ${vehicleName(before)}?`,
+      'Its fill-ups, services, reminders and papers go too, for everyone it is shared with. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void remove() },
+      ],
+    );
 
   return (
     <Screen
       footer={
         <View style={{ gap: 12 }}>
-          {failure ? <Notice tone="late">{`Not saved. ${failure}`}</Notice> : null}
+          {failure ? <Notice tone="late">{failure}</Notice> : null}
           <Button onPress={() => void submit()} busy={isSaving}>
             Save
           </Button>
@@ -68,6 +106,11 @@ function EditForm({ vehicle, onDone }: { vehicle: LocalVehicle; onDone: () => vo
     >
       <Text tone="fg2">Changing these details needs the internet.</Text>
       <VehicleFields form={form} />
+      {vehicle.role === VehicleRole.Owner ? (
+        <Button kind="danger" busy={isSaving} onPress={askToRemove}>
+          Delete this vehicle
+        </Button>
+      ) : null}
     </Screen>
   );
 }

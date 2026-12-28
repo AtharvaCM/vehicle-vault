@@ -16,6 +16,7 @@ import { onAlertTapped, openedAlertUrl } from '../lib/alerts';
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddVehicleScreen } from '../screens/AddVehicleScreen';
 import { CostsScreen, VehicleCostsScreen } from '../screens/CostsScreen';
+import { DeleteAccountScreen } from '../screens/DeleteAccountScreen';
 import { EditVehicleScreen } from '../screens/EditVehicleScreen';
 import { FuelScreen } from '../screens/FuelScreen';
 import { GarageScreen } from '../screens/GarageScreen';
@@ -113,6 +114,11 @@ export function Navigation() {
               options={{ title: 'Vehicle details' }}
             />
             <Stack.Screen name="Sharing" component={SharingScreen} options={{ title: '' }} />
+            <Stack.Screen
+              name="DeleteAccount"
+              component={DeleteAccountScreen}
+              options={{ title: '' }}
+            />
             <Stack.Screen name="History" component={HistoryScreen} options={{ title: '' }} />
             <Stack.Screen
               name="Odometer"

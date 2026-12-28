@@ -1,14 +1,18 @@
+import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import { Button } from '../components/Button';
+import { ListRow } from '../components/ListRow';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { reportError } from '../lib/sentry';
+import { openWebsite } from '../lib/website';
 import { useAccountState, useSync, useSyncStatus } from '../state/account';
 import { changesWords, syncMessage } from './syncMessage';
 
 export function AccountScreen() {
+  const navigation = useNavigation();
   const { signOut } = useAccountState();
   const { account, isSyncing, outcome, sync } = useSync();
   const { data: status } = useSyncStatus();
@@ -51,6 +55,9 @@ export function AccountScreen() {
       <Button kind="danger" onPress={askToLeave} busy={isLeaving}>
         Sign out
       </Button>
+      <ListRow title="Privacy policy" onPress={() => openWebsite('privacy')} />
+      <ListRow title="Terms" onPress={() => openWebsite('terms')} />
+      <ListRow title="Delete account" onPress={() => navigation.navigate('DeleteAccount')} />
     </Screen>
   );
 }

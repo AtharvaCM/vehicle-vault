@@ -22,6 +22,8 @@ appId: app.vehiclevault.mobile
 - tapOn:
     id: 'title'
 - inputText: 'Coolant'
+# It can cover the field below.
+- hideKeyboard
 - tapOn:
     id: 'dueOdometer'
 - inputText: '20000'
