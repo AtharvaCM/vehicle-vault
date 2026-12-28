@@ -1,3 +1,10 @@
+# [1.133.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.132.0...v1.133.0) (2026-12-28)
+
+
+### Features
+
+* **mobile:** share a vehicle from the phone ([0542714](https://github.com/AtharvaCM/vehicle-vault/commit/0542714a8062a3de2fd88d2ad8374c69fd4bd368))
+
 # [1.132.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.131.0...v1.132.0) (2026-12-28)
 
 
