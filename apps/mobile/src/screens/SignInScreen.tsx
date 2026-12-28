@@ -1,4 +1,4 @@
-import { LoginSchema, RegisterSchema } from '@vehicle-vault/shared';
+import { LoginSchema, PasswordResetRequestSchema, RegisterSchema } from '@vehicle-vault/shared';
 import { useRef, useState } from 'react';
 import { type TextInput, View } from 'react-native';
 
@@ -14,17 +14,21 @@ import type { Session } from '../lib/auth/session';
 import { reportError } from '../lib/sentry';
 import { useAccountState } from '../state/account';
 
+type Mode = 'sign-in' | 'new' | 'reset';
 type Errors = { name?: string; email?: string; password?: string };
 
 export function SignInScreen() {
   const { signIn, endedMessage } = useAccountState();
-  const [isNew, setIsNew] = useState(false);
+  const [mode, setMode] = useState<Mode>('sign-in');
+  const isNew = mode === 'new';
+  /** The address a reset link was asked for. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'password' | 'google' | null>(null);
+  const [busy, setBusy] = useState<'password' | 'google' | 'reset' | null>(null);
   const passwordInput = useRef<TextInput>(null);
 
   const run = async (kind: 'password' | 'google', start: () => Promise<Session | null>) => {
@@ -37,6 +41,32 @@ export function SignInScreen() {
       if (session) return await signIn(session);
     } catch (error) {
       if (!(error instanceof ApiError || error instanceof OfflineError)) reportError(kind, error);
+      setFailure(messageOf(error));
+    }
+    setBusy(null);
+  };
+
+  const change = (to: Mode) => {
+    setMode(to);
+    setErrors({});
+    setFailure(null);
+    setSentTo(null);
+  };
+
+  const requestReset = async () => {
+    const input = PasswordResetRequestSchema.safeParse({ email });
+    if (!input.success) return setErrors({ email: 'Enter a valid email address' });
+    if (busy) return;
+    setErrors({});
+    setBusy('reset');
+    setFailure(null);
+    setSentTo(null);
+    try {
+      await authApi.requestPasswordReset(input.data.email);
+      setSentTo(input.data.email);
+    } catch (error) {
+      if (!(error instanceof ApiError || error instanceof OfflineError))
+        reportError('reset', error);
       setFailure(messageOf(error));
     }
     setBusy(null);
@@ -58,6 +88,43 @@ export function SignInScreen() {
       isNew ? authApi.register({ ...credentials, name: name.trim() }) : authApi.login(credentials),
     );
   };
+
+  if (mode === 'reset') {
+    return (
+      <Screen padTop>
+        <Text variant="title" accessibilityRole="header">
+          Reset your password
+        </Text>
+        {failure ? <Notice tone="late">{failure}</Notice> : null}
+        {sentTo ? (
+          <Notice tone="info">
+            {`If ${sentTo} has an account, a link is on its way. Choose a new password there, then sign in here.`}
+          </Notice>
+        ) : (
+          <Text tone="fg2">We email you a link to choose a new one.</Text>
+        )}
+        <Field
+          label="Email"
+          testID="reset-email"
+          value={email}
+          onChangeText={setEmail}
+          error={errors.email}
+          autoCapitalize="none"
+          autoComplete="email"
+          autoCorrect={false}
+          keyboardType="email-address"
+          returnKeyType="go"
+          onSubmitEditing={() => void requestReset()}
+        />
+        <Button busy={busy === 'reset'} onPress={() => void requestReset()}>
+          {sentTo ? 'Email it again' : 'Email me a link'}
+        </Button>
+        <Button kind="secondary" onPress={() => change('sign-in')}>
+          Back to sign in
+        </Button>
+      </Screen>
+    );
+  }
 
   return (
     <Screen padTop>
@@ -128,20 +195,13 @@ export function SignInScreen() {
       <Button onPress={submit} busy={busy === 'password'}>
         {isNew ? 'Create account' : 'Sign in'}
       </Button>
-      <Button
-        kind="secondary"
-        onPress={() => {
-          setIsNew(!isNew);
-          setErrors({});
-          setFailure(null);
-        }}
-      >
+      <Button kind="secondary" onPress={() => change(isNew ? 'sign-in' : 'new')}>
         {isNew ? 'I already have an account' : 'Create an account'}
       </Button>
       {isNew ? null : (
-        <Text variant="small" tone="fg3">
-          Forgot your password? Reset it on the Vehicle Vault website.
-        </Text>
+        <Button kind="secondary" onPress={() => change('reset')}>
+          Forgot your password?
+        </Button>
       )}
     </Screen>
   );

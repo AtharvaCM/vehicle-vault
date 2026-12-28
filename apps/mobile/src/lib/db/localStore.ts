@@ -315,6 +315,23 @@ export class LocalStore {
     });
   }
 
+  /** Forgets a vehicle its owner deleted, with what was never sent of it. */
+  async forgetVehicle(id: string): Promise<void> {
+    await this.transaction(async () => {
+      await this.db.runAsync(
+        `DELETE FROM files WHERE owner_id IN (
+           SELECT id FROM papers WHERE vehicle_id = ? UNION ALL
+           SELECT id FROM services WHERE vehicle_id = ?)`,
+        [id, id],
+      );
+      for (const table of ['fuel_logs', 'reminders', 'services', 'papers']) {
+        await this.db.runAsync(`DELETE FROM ${table} WHERE vehicle_id = ?`, [id]);
+      }
+      await this.db.runAsync('DELETE FROM vehicles WHERE id = ?', [id]);
+    });
+    await this.files.reconcile();
+  }
+
   /** Forgets everything, at sign-out. */
   async wipe(): Promise<void> {
     await this.transaction(async () => {

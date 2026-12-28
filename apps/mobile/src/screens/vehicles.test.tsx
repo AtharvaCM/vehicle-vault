@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { VehicleRole, VehicleSchema, VehicleType } from '@vehicle-vault/shared';
+import { Alert } from 'react-native';
 
 import { OfflineError } from '../lib/api/errors';
 import { LocalStore } from '../lib/db/localStore';
@@ -22,6 +23,7 @@ import { VehicleScreen } from './VehicleScreen';
 let mockStore: LocalStore;
 const mockAddVehicle = jest.fn<Promise<void>, [string, NewVehicle]>();
 const mockEditVehicle = jest.fn<Promise<void>, [string, VehicleChanges]>();
+const mockDeleteVehicle = jest.fn<Promise<void>, [string]>();
 const mockClient = new QueryClient({
   defaultOptions: { queries: { gcTime: Infinity, retry: false } },
 });
@@ -56,6 +58,7 @@ jest.mock('../state/account', () => {
       sync: jest.fn(),
       addVehicle: mockAddVehicle,
       editVehicle: mockEditVehicle,
+      deleteVehicle: mockDeleteVehicle,
       change: async (work: (store: LocalStore) => Promise<void>) => {
         await work(mockStore);
         await mockClient.invalidateQueries();
@@ -196,6 +199,27 @@ it('changes only what was edited, and keeps the form when there is no signal', a
   fireEvent.press(screen.getByText('Save'));
   expect(await screen.findByText('Blue one')).toBeTruthy();
   expect(mockEditVehicle).toHaveBeenLastCalledWith(VEHICLE_ID, { nickname: 'Blue one' });
+});
+
+it('lets the owner delete it, once sure, and says when that failed', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  await open('Vehicle');
+  fireEvent.press(await screen.findByText('Edit'));
+  fireEvent.press(await screen.findByText('Delete this vehicle'));
+  expect(mockDeleteVehicle).not.toHaveBeenCalled();
+  mockDeleteVehicle.mockRejectedValueOnce(new OfflineError());
+  await act(async () => alert.mock.calls[0]![2]!.at(-1)!.onPress!());
+  expect(mockDeleteVehicle).toHaveBeenCalledWith(VEHICLE_ID);
+  expect(screen.getByText(/^Not deleted\. No connection/)).toBeTruthy();
+});
+
+it('does not offer an editor to delete it', async () => {
+  const server = new FakeServer();
+  server.vehicles.set(VEHICLE_ID, { revision: 1, role: VehicleRole.Editor });
+  await open('Vehicle', server);
+  fireEvent.press(await screen.findByText('Edit'));
+  expect(await screen.findByText('Save')).toBeTruthy();
+  expect(screen.queryByText('Delete this vehicle')).toBeNull();
 });
 
 it('searches the whole history and opens what it finds', async () => {
