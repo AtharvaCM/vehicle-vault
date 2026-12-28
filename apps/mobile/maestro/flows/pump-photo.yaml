@@ -27,6 +27,9 @@ appId: app.vehiclevault.mobile
       id: 'density'
 - assertVisible: '748.2'
 - tapOn: 'Save'
+# The fill-ups are under everything said of the vehicle.
 - extendedWaitUntil:
-    visible: '.*2,090.*'
+    visible: 'Full history.*'
     timeout: 20000
+- scrollUntilVisible:
+    element: '.*2,090.*'

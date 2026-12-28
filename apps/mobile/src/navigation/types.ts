@@ -16,6 +16,7 @@ export type RootParams = {
   Vehicle: { vehicleId: string };
   AddVehicle: undefined;
   EditVehicle: { vehicleId: string };
+  Sharing: { vehicleId: string };
   History: { vehicleId: string };
   Odometer: { vehicleId: string };
   VehicleCosts: { vehicleId: string };

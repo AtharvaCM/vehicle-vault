@@ -31,6 +31,7 @@ import { ServiceFormScreen } from '../screens/ServiceFormScreen';
 import { ServiceScreen } from '../screens/ServiceScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
 import { SharedScreen } from '../screens/SharedScreen';
+import { SharingScreen } from '../screens/SharingScreen';
 import { ShowPapersScreen } from '../screens/ShowPapersScreen';
 import { SignInScreen } from '../screens/SignInScreen';
 import { UpcomingScreen } from '../screens/UpcomingScreen';
@@ -111,6 +112,7 @@ export function Navigation() {
               component={EditVehicleScreen}
               options={{ title: 'Vehicle details' }}
             />
+            <Stack.Screen name="Sharing" component={SharingScreen} options={{ title: '' }} />
             <Stack.Screen name="History" component={HistoryScreen} options={{ title: '' }} />
             <Stack.Screen
               name="Odometer"

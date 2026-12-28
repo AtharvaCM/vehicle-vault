@@ -1,0 +1,48 @@
+# The owner invites someone and gets a link to send, cancels it, and changes what a person can do.
+appId: app.vehiclevault.mobile
+---
+- runFlow: ../subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible: 'Synced just now'
+    timeout: 60000
+- tapOn: 'Office scooter.*'
+- scrollUntilVisible:
+    element: 'Sharing.*'
+- tapOn: 'Sharing.*'
+- extendedWaitUntil:
+    visible: 'Priya'
+    timeout: 30000
+- takeScreenshot: sharing
+- tapOn:
+    text: 'Can edit'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Can also log services, fuel and papers.'
+    timeout: 30000
+- scrollUntilVisible:
+    element: 'Invite'
+- tapOn:
+    id: 'invite-email'
+- inputText: 'kiran@example.test'
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Invite'
+- tapOn: 'Invite'
+- scrollUntilVisible:
+    element: 'Send the link'
+    timeout: 30000
+- assertVisible: 'No email went out.*'
+- takeScreenshot: sharing-invited
+- tapOn: 'Send the link'
+# Android's own share sheet, with the message in it.
+- extendedWaitUntil:
+    visible: '.*Join my vehicle on Vehicle Vault.*'
+    timeout: 15000
+- back
+- scrollUntilVisible:
+    element: 'Cancel invite'
+    direction: UP
+- tapOn: 'Cancel invite'
+- extendedWaitUntil:
+    notVisible: 'Cancel invite'
+    timeout: 30000

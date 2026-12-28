@@ -1,5 +1,6 @@
 // One account with two vehicles, one of which has been filled up before, and has a
-// policy with its PDF, a reminder that repeats and a service. The other has a reminder.
+// policy with its PDF, a reminder that repeats and a service. The other has a reminder,
+// and is shared with Priya, who can view it.
 const { API_URL, SEED_EMAIL: email, SEED_PASSWORD: password } = process.env;
 
 async function post(path, body, token) {
@@ -104,6 +105,18 @@ const policy = await post(
   },
   accessToken,
 );
+const { accessToken: priyaToken } = await post('/auth/register', {
+  name: 'Priya',
+  email: 'priya@example.test',
+  password,
+});
+const { acceptUrl } = await post(
+  `/vehicles/${ather.id}/invites`,
+  { email: 'priya@example.test', role: 'viewer' },
+  accessToken,
+);
+await post('/vehicle-invites/accept', { token: acceptUrl.split('/').at(-1) }, priyaToken);
+
 const form = new FormData();
 form.append('files', new Blob([onePagePdf()], { type: 'application/pdf' }), 'policy.pdf');
 const upload = await fetch(`${API_URL}/vehicle-documents/insurance/${policy.id}/attachments`, {

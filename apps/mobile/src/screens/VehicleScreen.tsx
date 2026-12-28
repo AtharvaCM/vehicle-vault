@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FuelType } from '@vehicle-vault/shared';
+import { FuelType, VehicleRole } from '@vehicle-vault/shared';
 import { useEffect } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import { economyOf, economyWords } from '../lib/economy';
 import { kilometres, money, quantity, quantityUnit, shortDate, vehicleName } from '../lib/format';
 import { papersSummary } from '../lib/papers';
 import { servicesSummary } from '../lib/services';
+import { ROLES } from '../lib/sharing';
 import type { RootParams } from '../navigation/types';
 import {
   useFuelLogs,
@@ -149,6 +150,21 @@ export function VehicleScreen({
               ]}
               onPress={() => navigation.navigate('VehicleCosts', { vehicleId })}
             />
+            {vehicle.accessLost ? null : (
+              <ListRow
+                title="Sharing"
+                lines={[
+                  {
+                    words:
+                      vehicle.role === VehicleRole.Owner
+                        ? 'Invite people, and see who has access'
+                        : `Shared with you · ${ROLES[vehicle.role].label}`,
+                    tone: 'fg2',
+                  },
+                ]}
+                onPress={() => navigation.navigate('Sharing', { vehicleId })}
+              />
+            )}
           </View>
         }
         ListEmptyComponent={

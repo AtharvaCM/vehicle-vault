@@ -60,8 +60,10 @@ appId: app.vehiclevault.mobile
       - tapOn: 'Add vehicle'
       - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: 'No fill-ups yet.*'
+    visible: 'Full history.*'
     timeout: 30000
 - assertVisible: 'Odometer.*8,200 km.*'
+- scrollUntilVisible:
+    element: 'No fill-ups yet.*'
 - back
 - assertVisible: 'Bajaj Pulsar NS200.*'
