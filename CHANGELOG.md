@@ -1,3 +1,11 @@
+# [1.131.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.130.0...v1.131.0) (2026-12-28)
+
+
+### Features
+
+* **api:** read a service bill that has no record yet ([d4f9157](https://github.com/AtharvaCM/vehicle-vault/commit/d4f9157380c705fd801b8e8911625be52c7748ec))
+* **mobile:** fill a service in from its bill, and confirm drafts ([02ff463](https://github.com/AtharvaCM/vehicle-vault/commit/02ff4632a8c259d61b9f85df1ca3891c08bdfc9f))
+
 # [1.130.0](https://github.com/AtharvaCM/vehicle-vault/compare/v1.129.0...v1.130.0) (2026-12-27)
 
 
